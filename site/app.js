@@ -16,6 +16,9 @@ import {
   comptesTiktokDeLOnglet, rappelsDuCompte, rappelsGenerauxTiktok, videosDuCompte, groupesTelegramDe,
   videosDeLAgenda, groupesAgenda, texteHashtags, idsFaitsValides, basculerFait, pastillePublier, messageAgendaVide, modeEnregistrement,
   adresseVideoGithub, sourceVideo, videosChiffrees, adresseVideoChiffree, nomDeVideo, lignesEtatProjet,
+  dateCourte, etatLiveFp, tuilesFallingPickaxe, ligneMonetisation, ligneReserve, quotaDuJour, sectionsFp, alerteDeCarte,
+  tuilesMarble, ligneProchainMarble, ligneEssais, sectionsMarble, topShorts,
+  tuilesStayGlow, etatEnvoiStayGlow, ligneSanteStayGlow, ligneStockStayGlow, sectionsStayGlow, repartirProjetsAutres, lignesBilanProjets,
 } from "./lib.js";
 import { deriverCle, dechiffrer, dechiffrerOctets } from "./chiffre.js";
 
@@ -638,11 +641,38 @@ async function initialiserCommandes(zone, projetId, enCours) {
   dessinerCommandes(zone, etat, actions);
 }
 
+// Une ligne d'état courte, avec un point de couleur devant (ok, info, avertissement, erreur, neutre).
+const TONS_ETAT = new Set(["ok", "info", "avertissement", "erreur", "neutre"]);
+function ligneEtat(ton, texte) {
+  return el("p", `ligne-etat etat-${TONS_ETAT.has(ton) ? ton : "neutre"}`, texte);
+}
+
+// Une barre fine (0 à 100) sous une ligne : monétisation, quota.
+function barreFine(pct, libelle) {
+  const barre = document.createElement("progress");
+  barre.className = "barre-fine";
+  barre.max = 100;
+  barre.value = pct;
+  barre.setAttribute("aria-label", libelle);
+  return barre;
+}
+
+// Une rubrique repliée faite de lignes [nom, valeur] (calculées par lib.js).
+function rubriqueRepliee(section) {
+  const dl = el("dl");
+  for (const [nom, valeur] of section.lignes) ligneDetail(dl, nom, valeur);
+  return sectionFp(section.titre, false, dl);
+}
+
+const BADGES_LIVE = { direct: "badge-live", pause: "badge-attention", arrete: "badge-arret", "absent-youtube": "badge-erreur" };
+
+// La carte Falling Pickaxe : l'état du live, deux gros chiffres, la monétisation, la réserve de Shorts ; le reste replié.
+// Tous les chiffres viennent des fichiers de stream_miner lus par l'adaptateur (plus aucun de dashboard_etat.json).
 function carteFallingPickaxe(projet, maintenant) {
   const d = objet(projet.details);
   const live = objet(d.live);
+  const etatLive = etatLiveFp(d, maintenant);
   const chaine = objet(d.chaine);
-  const quota = objet(d.quota);
   const chaineId = objet(d.liens).chaine_id;
   const courbe = liste(d.courbe);
   const videos = liste(d.videos);
@@ -650,15 +680,13 @@ function carteFallingPickaxe(projet, maintenant) {
 
   const entete = el("div", "fp-entete");
   entete.append(el("h3", "", String(projet.nom ?? "Falling Pickaxe")));
-  entete.append(live.en_cours ? el("span", "badge-live", "● En direct") : el("span", "badge-arret", "Direct arrêté"));
-  const age = live.en_cours && live.depuis ? ageLisible(live.depuis, maintenant) : "date inconnue";
-  if (live.en_cours && age !== "date inconnue") entete.append(el("span", "discret", `démarré ${age}`));
+  if (etatLive.etat) entete.append(el("span", BADGES_LIVE[etatLive.etat], etatLive.badge));
+  if (etatLive.detail) entete.append(el("span", "discret", etatLive.detail));
   carte.append(entete);
 
-  // En direct : l'adresse stable de la chaîne ; sinon (ou sans identifiant de chaîne) le direct du dernier bilan,
-  // dont l'adresse peut dater (elle n'est mise à jour que le soir). Les autres liens se rangent dans une section repliée.
-  const lienDuLive = live.en_cours ? lien("Ouvrir le direct", lienDirect(chaineId), "lien lien-principal") : null;
-  const lienPrincipal = lienDuLive || lien("Direct du dernier bilan", lienSur(live.url));
+  // En direct : l'adresse stable de la chaîne ; sinon (ou sans identifiant de chaîne) le direct du dernier relevé.
+  const lienDuLive = etatLive.etat === "direct" ? lien("Ouvrir le direct", lienDirect(chaineId), "lien lien-principal") : null;
+  const lienPrincipal = lienDuLive || lien("Direct du dernier relevé", lienSur(live.url));
   if (lienPrincipal) carte.append(groupeDeLiens("fp-acces", lienPrincipal));
   const liensChaine = groupeDeLiens(
     "fp-acces",
@@ -668,8 +696,9 @@ function carteFallingPickaxe(projet, maintenant) {
     lien("Page de la chaîne", lienChaine(chaineId)),
   );
 
-  const alerteLive = alertesFalling(d, maintenant).find((a) => a.niveau === "erreur"); // seule une vraie panne est montrée, sur une ligne
-  if (alerteLive) carte.append(el("p", `alerte alerte-${alerteLive.niveau}`, alerteLive.texte));
+  // Une seule ligne d'alerte, et seulement pour une vraie panne ; le reste attend dans « À faire » de l'accueil.
+  const alerte = alerteDeCarte(d) ?? alertesFalling(d, maintenant).find((a) => a.niveau === "erreur");
+  if (alerte) carte.append(el("p", "alerte alerte-erreur", alerte.texte));
 
   const zoneCommandes = el("section", "fp-commandes");
   zoneCommandes.hidden = true; // montrée seulement si le serveur privé propose des commandes
@@ -677,61 +706,105 @@ function carteFallingPickaxe(projet, maintenant) {
   initialiserCommandes(zoneCommandes, projet.id, live.en_cours).catch(() => {});
 
   const chiffres = el("div", "grosses-tuiles");
-  const depuisBilan = (valeur, precedent) => {
-    const v = variation(valeur, precedent);
-    return v.sens === "inconnu" ? "" : v.texte;
-  };
-  chiffres.append(
-    grosseTuile({ ton: "success", valeur: formaterNombre(chaine.abonnes), libelle: "abonnés", detail: depuisBilan(chaine.abonnes, chaine.abonnes_veille) }, "👥"),
-    grosseTuile({ ton: "accent", valeur: formaterNombre(chaine.vues), libelle: "vues", detail: depuisBilan(chaine.vues, chaine.vues_veille) }, "👀"),
-  );
-  carte.append(chiffres, el("p", "discret", `${formaterNombre(chaine.videos)} vidéos sur la chaîne`));
-  const ages = el("p", "discret fp-ages");
-  const majAbonnes = chaine.maj_abonnes ? ageLisible(chaine.maj_abonnes, maintenant) : "date inconnue";
-  ages.append(`Mis à jour ${majAbonnes}`);
-  const courbes = el("div", "fp-courbes");
-  courbes.append(blocCourbe("Abonnés", courbe, "abonnes"), blocCourbe("Vues", courbe, "vues"));
+  const [abonnes, vuesShorts] = tuilesFallingPickaxe(d);
+  chiffres.append(grosseTuile(abonnes, "👥"), grosseTuile(vuesShorts, "👀"));
+  carte.append(chiffres);
+
+  const monetisation = ligneMonetisation(d.monetisation);
+  if (monetisation) {
+    carte.append(
+      ligneEtat(monetisation.atteint ? "ok" : "info", `Monétisation : ${monetisation.texte}`),
+      barreFine(monetisation.pct, "Progression vers le prochain palier de monétisation"),
+    );
+  }
+  const reserve = ligneReserve(d.reserve_shorts);
+  if (reserve) carte.append(ligneEtat(reserve.ton, `Réserve : ${reserve.texte}`));
+
+  for (const section of sectionsFp(d)) carte.append(rubriqueRepliee(section));
+  const quota = quotaDuJour(d);
+  if (quota) {
+    carte.append(sectionFp("Quota YouTube", quota.pct >= 80, barreFine(quota.pct, "Quota YouTube utilisé aujourd'hui"), el("p", "discret", quota.texte)));
+  }
 
   const aVenir = videos
     .filter((v) => v.programme === true && Date.parse(v.publie_pour) > maintenant.getTime())
     .sort((a, b) => Date.parse(a.publie_pour) - Date.parse(b.publie_pour));
-  const recentes = videos.filter((v) => !aVenir.includes(v));
-  carte.append(
-    sectionFp(
-      `Vidéos à venir (${aVenir.length})`, true, listeFp(aVenir.slice(0, 3).map(ligneVideo), "Aucune vidéo programmée."),
-      ...(aVenir.length > 3 ? [sectionFp(`Voir les ${aVenir.length - 3} autres`, false, listeFp(aVenir.slice(3).map(ligneVideo), ""))] : []),
-    ),
-    sectionFp("Évolution et mises à jour", false, courbes, ages),
-    sectionFp(`Vidéos récentes (${recentes.length})`, false, listeFp(recentes.map(ligneVideo), "Aucune vidéo récente.")),
-    sectionFp(`Shorts : résultats (${liste(d.shorts).length})`, false, listeFp(
-      liste(d.shorts).map((s) => ligneFp(
-        s.titre,
-        [compter(s.vues, "vue", "vues"), compter(s.likes, "like", "likes"), s.montage, s.date].filter((x) => typeof x === "string" && x !== "").join(" · "),
-      )),
-      "Aucun Short relevé.",
-    )),
-    sectionFp(`Derniers directs (${liste(d.directs).length})`, false, listeFp(
-      liste(d.directs).map((x) => ligneFp(
-        x.titre,
-        [x.date, typeof x.heures === "number" ? `${formaterNombre(Math.round(x.heures * 10) / 10)} h` : null,
-          compter(x.vues, "vue", "vues"), compter(x.likes, "like", "likes")].filter((p) => typeof p === "string" && p !== "").join(" · "),
-      )),
-      "Aucun direct relevé.",
-    )),
-  );
-
-  const pct = pourcentageQuota(quota.unites, quota.limite);
-  const barre = document.createElement("progress");
-  barre.max = 100;
-  barre.value = pct;
-  barre.setAttribute("aria-label", "Quota YouTube utilisé aujourd'hui");
   carte.append(sectionFp(
-    "Quota YouTube",
-    pct >= 80, // ouvert seulement quand il devient serré
-    barre,
-    el("p", "discret", `${formaterNombre(quota.unites)} / ${formaterNombre(quota.limite)} unités (${pct} %) — jour ${typeof quota.jour === "string" ? quota.jour : "?"}`),
+    `Vidéos à venir (${aVenir.length})`, false, listeFp(aVenir.slice(0, 5).map(ligneVideo), "Aucune vidéo programmée."),
+    ...(aVenir.length > 5 ? [sectionFp(`Voir les ${aVenir.length - 5} autres`, false, listeFp(aVenir.slice(5).map(ligneVideo), ""))] : []),
   ));
-  carte.append(sectionFp("Liens de la chaîne", false, liensChaine));
+
+  const courbes = el("div", "fp-courbes");
+  courbes.append(blocCourbe("Abonnés", courbe, "abonnes"), blocCourbe("Vues", courbe, "vues"));
+  const bilan = dateCourte(chaine.jour);
+  const totaux = el("p", "discret", `${formaterNombre(chaine.vues)} vues · ${formaterNombre(chaine.videos)} vidéos${bilan ? ` (bilan du ${bilan})` : ""}`);
+  const majAbonnes = chaine.maj_abonnes ? ageLisible(chaine.maj_abonnes, maintenant) : "date inconnue";
+  carte.append(
+    sectionFp("Évolution", false, courbes, totaux, el("p", "discret fp-ages", `Abonnés mis à jour ${majAbonnes}`)),
+    sectionFp("Liens de la chaîne", false, liensChaine),
+  );
+  return carte;
+}
+
+// La carte Marble Conquest : deux gros chiffres, la prochaine vidéo, les essais ; le reste replié.
+function carteMarble(projet, maintenant) {
+  const d = objet(projet.details);
+  const carte = el("article", "carte carte-large");
+  const entete = el("div", "fp-entete");
+  entete.append(el("h3", "", String(projet.nom ?? "Marble Conquest")));
+  carte.append(entete);
+
+  const alerte = alerteDeCarte(d);
+  if (alerte) carte.append(el("p", "alerte alerte-erreur", alerte.texte));
+
+  const chiffres = el("div", "grosses-tuiles");
+  const [parJour, total] = tuilesMarble(d);
+  chiffres.append(grosseTuile(parJour, "👀"), grosseTuile(total, "🎬"));
+  carte.append(chiffres);
+
+  const prochain = ligneProchainMarble(d.programme);
+  if (prochain) carte.append(ligneEtat("info", `Prochain : ${prochain}`));
+  const essais = ligneEssais(d.essais);
+  if (essais) carte.append(ligneEtat("neutre", `Essais : ${essais}`));
+
+  const sections = sectionsMarble(d, maintenant);
+  const top = topShorts(d.top_shorts);
+  const blocTop = top.length > 0
+    ? sectionFp("Meilleurs Shorts (7 jours)", false, listeFp(top.map((v) => ligneFp(
+      v.titre, v.meta, groupeDeLiens("fp-liens", lien("Voir", lienVideo(v.id)), lien("Analytiques", lienAnalytiquesVideo(v.id))),
+    )), ""))
+    : null;
+  sections.forEach((section, i) => {
+    carte.append(rubriqueRepliee(section));
+    if (i === 0 && blocTop) carte.append(blocTop); // le top 3 juste après les chiffres
+  });
+  if (sections.length === 0 && blocTop) carte.append(blocTop);
+  return carte;
+}
+
+// La carte StayGlow : mails envoyés et réponses en gros, l'envoi, la santé, le stock ; le reste replié. Que des nombres.
+function carteStayGlow(projet) {
+  const d = objet(projet.details);
+  const carte = el("article", "carte carte-large");
+  const entete = el("div", "fp-entete");
+  entete.append(el("h3", "", String(projet.nom ?? "StayGlow")));
+  carte.append(entete);
+
+  const alerte = alerteDeCarte(d);
+  if (alerte) carte.append(el("p", "alerte alerte-erreur", alerte.texte));
+
+  const chiffres = el("div", "grosses-tuiles");
+  const [mails, reponses] = tuilesStayGlow(d);
+  chiffres.append(grosseTuile(mails, "📧"), grosseTuile(reponses, "💬"));
+  carte.append(chiffres);
+
+  const envoi = etatEnvoiStayGlow(d.envoi);
+  const sante = ligneSanteStayGlow(d);
+  carte.append(ligneEtat(envoi.ton, `Envoi : ${envoi.texte}`), ligneEtat(sante.ton, `Santé : ${sante.texte}`));
+  const stock = ligneStockStayGlow(d.societes);
+  if (stock) carte.append(ligneEtat(stock.ton, `Stock : ${stock.texte}`));
+
+  for (const section of sectionsStayGlow(d)) carte.append(rubriqueRepliee(section));
   return carte;
 }
 
@@ -2175,7 +2248,7 @@ function carteProspection(maintenant) {
 
 // ---------- Accueil : l'essentiel d'un coup d'œil ----------
 
-const ICONES_TUILES = { concours: "🎁", abonnes: "👥", revenu: "💰", live: "🔴" };
+const ICONES_TUILES = { concours: "🎁", abonnes: "👥", revenu: "💰", live: "▶️" };
 const MAX_A_FAIRE = 3;
 
 // Quatre gros chiffres, ce qu'il faut faire en premier (trois lignes au plus, une par thème), le prochain rendez-vous.
@@ -2244,6 +2317,7 @@ function blocAccueil(projets, etat, maintenant) {
   if (bilan.ventes7j) {
     lignesBilan.push(ligneFp("Boutique", `${bilan.ventes7j.nb} vente${bilan.ventes7j.nb > 1 ? "s" : ""} · ${formaterMontant(bilan.ventes7j.cents, symboleDevise(bilan.ventes7j.devise))}`));
   }
+  for (const [nom, texte] of lignesBilanProjets(bilan)) lignesBilan.push(ligneFp(nom, texte));
   if (lignesBilan.length > 0) carte.append(sectionFp("Bilan de la semaine", false, listeFp(lignesBilan, "")));
   if (EN_LIGNE && historiqueOrdres.length > 0) {
     carte.append(sectionFp(`Derniers ordres (${historiqueOrdres.length})`, false, listeFp(
@@ -2540,15 +2614,9 @@ function carteDuProjet(projet, maintenant) {
   if (projet.adaptateur === "produits-numeriques" && projet.statut === "ok") return carteSure(projet, maintenant, carteProduits);
   if (projet.adaptateur === "gumroad" && projet.statut === "ok") return carteSure(projet, maintenant, carteGumroad);
   if (projet.adaptateur === "etat-projet" && projet.statut === "ok") return carteSure(projet, maintenant, carteProjet);
-  if (projet.adaptateur === "falling-pickaxe" && projet.statut === "ok") {
-    try {
-      return carteFallingPickaxe(projet, maintenant);
-    } catch {
-      const carte = el("article", "carte carte-large");
-      carte.append(el("h3", "", String(projet.nom ?? "Falling Pickaxe")), el("p", "alerte alerte-erreur", "Données illisibles pour ce projet."));
-      return carte;
-    }
-  }
+  if (projet.adaptateur === "falling-pickaxe" && projet.statut === "ok") return carteSure(projet, maintenant, carteFallingPickaxe);
+  if (projet.adaptateur === "marble-conquest" && projet.statut === "ok") return carteSure(projet, maintenant, carteMarble);
+  if (projet.adaptateur === "stayglow" && projet.statut === "ok") return carteSure(projet, maintenant, carteStayGlow);
   return carteProjet(projet);
 }
 
@@ -2715,6 +2783,18 @@ function afficher(paquet) {
         else cartes.append(prospection);
       }
       for (const projet of o.projets) if (projet !== produits && projet !== gumroad) cartes.append(carteDuProjet(projet, maintenant));
+    } else if (o.id === "autres") {
+      // StayGlow en tête ; les autres projets (dossiers, dépôts git, états de projet) repliés dessous, pour ne pas noyer la carte utile.
+      const { enTete, replies } = repartirProjetsAutres(o.projets);
+      for (const projet of enTete) cartes.append(carteDuProjet(projet, maintenant));
+      if (replies.length > 0) {
+        const repli = document.createElement("details");
+        repli.className = "autres-projets";
+        const dedans = el("div", "cartes");
+        for (const projet of replies) dedans.append(carteDuProjet(projet, maintenant));
+        repli.append(el("summary", "", `Autres projets (${replies.length})`), dedans);
+        cartes.append(repli);
+      }
     } else {
       for (const projet of o.projets) {
         if (projet.adaptateur === "tiktok" && projet.statut === "ok") continue; // ses comptes ont chacun leur bloc, dans l'onglet de leur projet

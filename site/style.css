@@ -449,3 +449,18 @@ body.lecteur-actif { overflow: hidden; }
 .lecteur-enregistrer { min-height: 48px; padding-inline: 28px; }
 @keyframes lecteur-entree { from { opacity: 0; } to { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .lecteur { animation: none; } }
+
+/* ---------- Onglets YouTube et Projets : lignes d'état courtes, barre fine, projets repliés ---------- */
+.ligne-etat { display: flex; align-items: flex-start; gap: 8px; margin: 8px 0 0; font-size: 0.95rem; overflow-wrap: anywhere; }
+.ligne-etat::before { content: ""; flex: 0 0 10px; width: 10px; height: 10px; margin-top: 0.4em; border-radius: 50%; background: var(--discret); }
+.etat-ok::before { background: var(--ok-texte); }
+.etat-info::before { background: var(--accent); }
+.etat-avertissement { color: var(--alerte-texte); }
+.etat-avertissement::before { background: var(--alerte-texte); }
+.etat-erreur { color: var(--erreur-texte); }
+.etat-erreur::before { background: var(--erreur-texte); }
+.barre-fine { height: 6px; margin-top: 6px; }
+.badge-erreur { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 0.8125rem; font-weight: 700; background: var(--erreur-fond); color: var(--erreur-texte); }
+.autres-projets { grid-column: 1 / -1; }
+.autres-projets > summary { display: flex; align-items: center; min-height: 44px; font-weight: 700; color: var(--discret); cursor: pointer; }
+.autres-projets[open] > summary { margin-bottom: 8px; }

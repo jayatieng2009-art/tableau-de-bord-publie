@@ -367,14 +367,18 @@ const NB_AGENDA = 6;
 const objetSur = (v) => (v && typeof v === "object" && !Array.isArray(v) ? v : {});
 const listeSure = (v) => (Array.isArray(v) ? v.filter((x) => x && typeof x === "object") : []);
 
-// Les prochains rendez-vous de tous les projets : vidéos à poster, Shorts programmés, prochain passage du bot.
+// Les prochains rendez-vous de tous les projets : vidéos à poster, prochain Short programmé, reprise du live, vidéo longue de Marble,
+// prochain envoi de StayGlow, prochain passage du bot.
 export function construireAgenda(projets, maintenant) {
   if (!Array.isArray(projets)) return [];
   const debut = maintenant.getTime();
   const evenements = [];
-  const ajouter = (quand, source, texte) => {
+  const dansLHorizon = (quand) => {
     const t = typeof quand === "string" ? Date.parse(quand) : NaN;
-    if (!Number.isNaN(t) && t >= debut && t <= debut + HORIZON_AGENDA) evenements.push({ quand, source, texte });
+    return !Number.isNaN(t) && t >= debut && t <= debut + HORIZON_AGENDA;
+  };
+  const ajouter = (quand, source, texte) => {
+    if (dansLHorizon(quand)) evenements.push({ quand, source, texte });
   };
   for (const p of projets) {
     if (!p || typeof p !== "object") continue;
@@ -385,9 +389,21 @@ export function construireAgenda(projets, maintenant) {
         if (e.type === "video" && e.fait !== true) ajouter(e.quand, nom, `Poster « ${typeof e.format === "string" ? e.format : "vidéo"} »${typeof e.id === "string" ? ` (${e.id})` : ""}`);
       }
     } else if (p.adaptateur === "falling-pickaxe") {
-      for (const v of listeSure(d.videos)) {
-        if (v.programme === true) ajouter(v.publie_pour, nom, `Short programmé : ${typeof v.titre === "string" ? v.titre : "(sans titre)"}`);
-      }
+      // Seulement le prochain Short : il en part quatre par jour, ils cacheraient tous les autres rendez-vous.
+      const prochain = listeSure(d.videos)
+        .filter((v) => v.programme === true && dansLHorizon(v.publie_pour))
+        .sort((a, b) => Date.parse(a.publie_pour) - Date.parse(b.publie_pour))[0];
+      if (prochain) ajouter(prochain.publie_pour, nom, `Short programmé : ${abreger(typeof prochain.titre === "string" ? prochain.titre : "", 40) || "(sans titre)"}`);
+      const finPause = objetSur(d.live_etat).pause_jusqu_au;
+      const reprise = jourDuCalendrier(finPause) ? debutDuJourParis(new Date(jourDuCalendrier(finPause).getTime() + JOUR).toISOString().slice(0, 10)) : null;
+      if (reprise) ajouter(reprise, nom, "Falling Pickaxe : reprise du live");
+    } else if (p.adaptateur === "marble-conquest") {
+      const programme = objetSur(d.programme);
+      const titre = abreger(typeof programme.titre_longue === "string" ? programme.titre_longue : "", 40) || "nouvel épisode";
+      if (instantIso(programme.prochaine_longue) !== null) ajouter(programme.prochaine_longue, nom, `Marble : ${titre} (vidéo longue)`);
+    } else if (p.adaptateur === "stayglow") {
+      const envoi = objetSur(d.envoi);
+      if (envoi.etat !== "pause" && envoi.etat !== "bloque" && instantIso(envoi.prochain_passage) !== null) ajouter(envoi.prochain_passage, nom, "StayGlow : envoi des mails");
     } else if (p.adaptateur === "bot-concours") {
       const passages = Array.isArray(d.passages) ? d.passages : [];
       ajouter(passages[0], nom, "Passage du bot (nouvelles cartes à valider, ordres appliqués)");
@@ -406,7 +422,10 @@ const TEXTES_GUMROAD = {
 // Les projets qui ont un bloc TikTok et des liens Telegram ; un compte ou un groupe sans projet connu va dans le premier.
 const PROJETS_DES_BLOCS = ["concours", "boutique"];
 
-const NOM_COURT = { "bot-concours": "Concours", "produits-numeriques": "Produits", tiktok: "TikTok", gumroad: "Gumroad", "falling-pickaxe": "Live" };
+const NOM_COURT = {
+  "bot-concours": "Concours", "produits-numeriques": "Produits", tiktok: "TikTok", gumroad: "Gumroad",
+  "falling-pickaxe": "Falling Pickaxe", "marble-conquest": "Marble", stayglow: "StayGlow",
+};
 
 // Les tâches de tous les projets, avec le nom court du projet à part ; pas encore triées.
 function tachesAvecSource(projets) {
@@ -451,8 +470,12 @@ export function estRappelDeDecision(texte) {
   return typeof texte === "string" && /attend(?:ent)? ta décision/i.test(texte);
 }
 
-const ONGLET_DE_TACHE = { Concours: "concours", Produits: "boutique", Gumroad: "boutique", TikTok: "concours", Live: "live" };
-const NOM_DU_GROUPE = { concours: "Concours", boutique: "Boutique", live: "Live" };
+const ONGLET_DE_TACHE = {
+  Concours: "concours", Produits: "boutique", Gumroad: "boutique", TikTok: "concours", "Falling Pickaxe": "live", Marble: "live", StayGlow: "autres",
+};
+const NOM_DU_GROUPE = { concours: "Concours", boutique: "Boutique", live: "YouTube", autres: "Projets" };
+// Ces groupes réunissent des projets différents (les deux chaînes, StayGlow et les autres) : le texte dit de quel projet il parle.
+const GROUPES_A_PRECISER = new Set(["live", "autres"]);
 const TACHE_COURTE_MAX = 70;
 
 // Les tâches à faire ou à surveiller, une ligne par thème (nombre + la plus grave) : l'accueil n'affiche pas vingt phrases.
@@ -472,10 +495,11 @@ export function groupesDeTaches(projets) {
       existant.nb += 1;
       continue;
     }
-    const lettres = Array.from(t.texte);
+    const texte = cible && GROUPES_A_PRECISER.has(cible) ? `${t.nom} · ${t.texte}` : t.texte;
+    const lettres = Array.from(texte);
     groupes.set(cle, {
       nom: cible ? NOM_DU_GROUPE[cible] : t.nom, nb: 1, niveau: t.niveau, cible,
-      texte: lettres.length > TACHE_COURTE_MAX ? `${lettres.slice(0, TACHE_COURTE_MAX - 1).join("")}…` : t.texte,
+      texte: lettres.length > TACHE_COURTE_MAX ? `${lettres.slice(0, TACHE_COURTE_MAX - 1).join("")}…` : texte,
     });
   }
   return [...groupes.values()].map(({ nom, nb, niveau, texte, cible }) => ({ nom, nb, niveau, texte, cible }));
@@ -530,16 +554,24 @@ export function tuilesAccueil(projets, revenus) {
     tuiles.push({ id: "revenu", ton: "warning", valeur: formaterMontant(saisiPositif, "€"), libelle: "revenu saisi à la main", detail: "", cible: "boutique" });
   }
 
+  // La tuile YouTube : les vues par jour des deux chaînes (Shorts de Falling Pickaxe + Marble, moyenne sur 7 jours) et l'état du live.
   const direct = details("falling-pickaxe")[0];
-  if (direct && typeof objetSur(direct.live).en_cours === "boolean") {
-    const enCours = direct.live.en_cours;
-    const abonnes = objetSur(direct.chaine).abonnes;
+  const live = direct ? etatLiveFp(direct) : null;
+  const vues = [
+    details("falling-pickaxe").map((d) => objetSur(d.shorts_jour).moyenne_7j).find((n) => estNombre(n) && n >= 0),
+    details("marble-conquest").map((d) => objetSur(d.vues).par_jour_7j).find((n) => estNombre(n) && n >= 0),
+  ].filter(estNombre);
+  const ton = live && live.etat === "direct" ? "danger" : live && live.etat === "absent-youtube" ? "warning" : "neutre";
+  if (vues.length > 0) {
     tuiles.push({
-      id: "live", ton: enCours ? "danger" : "neutre", valeur: enCours ? "En direct" : "Hors ligne", libelle: "Falling Pickaxe",
-      detail: estNombre(abonnes) ? `${formaterNombre(abonnes)} abonnés` : "", cible: "live",
+      id: "live", ton, valeur: nombreCourt(vues.reduce((a, b) => a + b, 0)), libelle: "vues / jour sur YouTube",
+      detail: live && live.etat ? live.court : "", cible: "live",
     });
+  } else if (live && live.etat) {
+    const abonnes = objetSur(direct.chaine).abonnes;
+    tuiles.push({ id: "live", ton, valeur: live.court, libelle: "YouTube", detail: estNombre(abonnes) ? `${formaterNombre(abonnes)} abonnés` : "", cible: "live" });
   }
-  return tuiles;
+  return tuiles.slice(0, 4);
 }
 
 // Liens venus de l'API Gumroad et des exports TikTok : seulement leurs propres domaines, en https, sans identifiants ni port.
@@ -564,10 +596,16 @@ export const ONGLETS = [
   { id: "concours", titre: "Concours" },
   { id: "boutique", titre: "Boutique" },
   { id: "publier", titre: "Publier" },
-  { id: "live", titre: "Live" },
-  { id: "autres", titre: "Autres" },
+  { id: "live", titre: "YouTube" }, // les deux chaînes : Falling Pickaxe (live et Shorts) et Marble Conquest
+  { id: "autres", titre: "Projets" },
 ];
-const ONGLET_DE = { "bot-concours": "concours", "produits-numeriques": "boutique", gumroad: "boutique", tiktok: "concours", "falling-pickaxe": "live", "agenda-videos": "publier" };
+const ONGLET_DE = {
+  "bot-concours": "concours", "produits-numeriques": "boutique", gumroad: "boutique", tiktok: "concours",
+  "falling-pickaxe": "live", "marble-conquest": "live", stayglow: "autres", "agenda-videos": "publier",
+};
+// L'ordre des cartes dans un onglet : Falling Pickaxe avant Marble, StayGlow en tête des projets ; les autres gardent l'ordre du manifeste.
+const RANG_DANS_ONGLET = { "falling-pickaxe": 0, "marble-conquest": 1, stayglow: 0 };
+const rangDansOnglet = (p) => (Object.hasOwn(RANG_DANS_ONGLET, p.adaptateur) ? RANG_DANS_ONGLET[p.adaptateur] : 9);
 
 // Les projets rangés par onglet, dans l'ordre fixe de ONGLETS ; un onglet sans projet n'existe pas, sauf « Accueil » et ceux
 // demandés en plus (ex. « boutique » pour le carnet de revenus, qui n'est pas un projet).
@@ -580,7 +618,7 @@ export function rangerEnOnglets(projets, extras = []) {
   const voulus = new Set(Array.isArray(extras) ? extras : []);
   return ONGLETS
     .filter((o) => o.id === "resume" || par.get(o.id).length > 0 || voulus.has(o.id))
-    .map((o) => ({ ...o, projets: par.get(o.id) }));
+    .map((o) => ({ ...o, projets: [...par.get(o.id)].sort((a, b) => rangDansOnglet(a) - rangDansOnglet(b)) }));
 }
 
 // Une petite pastille sur l'onglet quand quelque chose demande l'attention ; null sinon. Ne plante jamais.
@@ -599,7 +637,11 @@ export function pastilleOnglet(id, projets) {
     return n > 0 ? { texte: String(n), niveau: "info" } : null;
   }
   if (id === "boutique") return de("gumroad").some((d) => d.etat !== "ok") ? { texte: "!", niveau: "attention" } : null; // plus de pastille pour les vidéos en retard
-  if (id === "live") return de("falling-pickaxe").some((d) => objetSur(d.live).en_cours === true) ? { texte: "●", niveau: "ok" } : null;
+  if (id === "live") return de("falling-pickaxe").some(enDirectFp) ? { texte: "●", niveau: "ok" } : null;
+  if (id === "autres") {
+    const oui = de("stayglow").map((d) => objetSur(d.reponses).oui).filter((n) => Number.isInteger(n) && n > 0).reduce((a, b) => a + b, 0);
+    return oui > 0 ? { texte: String(oui), niveau: "attention" } : null;
+  }
   return null;
 }
 
@@ -984,11 +1026,26 @@ export function bilanSemaine(projets, maintenant) {
     const { devise, sept } = revenuParPeriode(gumroad.ventes, maintenant);
     ventes7j = { nb: sept.nb, cents: sept.cents, devise };
   }
+  // Les deux chaînes YouTube et StayGlow : les moyennes sur 7 jours des adaptateurs, ramenées à la semaine.
+  const fp = details("falling-pickaxe")[0];
+  let youtube = null;
+  if (fp) {
+    const rythme = objetSur(fp.abonnes_rythme).par_jour_7j;
+    const vuesJour = objetSur(fp.shorts_jour).moyenne_7j;
+    const sur7j = { abonnes7j: estNombre(rythme) ? Math.round(rythme * 7) : null, vuesJour: estNombre(vuesJour) && vuesJour >= 0 ? vuesJour : null };
+    if (sur7j.abonnes7j !== null || sur7j.vuesJour !== null) youtube = sur7j;
+  }
+  const vuesMarble = objetSur(objetSur(details("marble-conquest")[0]).vues).par_jour_7j;
+  const mails = objetSur(objetSur(details("stayglow")[0]).mails);
+  const oui = objetSur(objetSur(details("stayglow")[0]).reponses).oui;
   return {
     telegram: bot ? gainSurPeriode(objetSur(bot.canal).courbe, maintenant, 7) : null,
     tiktokAbonnes: sommeDesGains("courbe"), tiktokVues: sommeDesGains("courbe_vues"),
     publies7j: bot && estNombre(objetSur(bot.compteurs).publies_7j) ? bot.compteurs.publies_7j : null,
     ventes7j,
+    youtube,
+    marble: estNombre(vuesMarble) && vuesMarble >= 0 ? { vues7j: Math.round(vuesMarble * 7) } : null,
+    stayglow: Number.isInteger(mails.total) && mails.total >= 0 ? { mails: mails.total, oui: Number.isInteger(oui) && oui >= 0 ? oui : null } : null,
   };
 }
 
@@ -1220,15 +1277,15 @@ export function phraseAccueil(groupes, bilan) {
   return { etat, texte: [...parties, ...nouvelles.slice(0, 3)].join(" · ") };
 }
 
-// Les icônes de la barre du bas : des traits (chemins SVG dans un carré de 24), dessinés par la page. Rubrique inconnue : le dossier.
+// Les icônes de la barre du bas : des traits (chemins SVG dans un carré de 24), dessinés par la page. Rubrique inconnue : celle des projets.
 const ICONES_SVG = {
   resume: ["M3.5 11.2 12 4l8.5 7.2", "M5.8 9.8V19.5h12.4V9.8", "M10 19.5v-5h4v5"],
   concours: ["M4 11h16v9H4z", "M3 7.5h18V11H3z", "M12 7.5V20", "M12 7.5C10.5 4 7 4.2 7.2 6.2c.2 1.4 2.6 1.3 4.8 1.3", "M12 7.5C13.5 4 17 4.2 16.8 6.2c-.2 1.4-2.6 1.3-4.8 1.3"],
   boutique: ["M5.5 8.5h13l-1 11.5h-11z", "M9 8.5V7a3 3 0 0 1 6 0v1.5"],
   tiktok: ["M9.5 17.5V5.8l9.5-2v11.7", "M3.5 17.5a3 3 0 1 0 6 0 3 3 0 1 0-6 0", "M13 15.5a3 3 0 1 0 6 0 3 3 0 1 0-6 0"],
-  live: ["M12 10.2a1.8 1.8 0 1 0 0 3.6 1.8 1.8 0 1 0 0-3.6", "M8.2 8.2a5.4 5.4 0 0 0 0 7.6", "M15.8 8.2a5.4 5.4 0 0 1 0 7.6", "M5.4 5.4a9.4 9.4 0 0 0 0 13.2", "M18.6 5.4a9.4 9.4 0 0 1 0 13.2"],
+  live: ["M3.5 7.5a3 3 0 0 1 3-3h11a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3h-11a3 3 0 0 1-3-3z", "M10 9.2v5.6l4.8-2.8z"], // l'écran « lecture » de YouTube
   publier: ["M4.5 6.5h15v13h-15z", "M4.5 10.5h15", "M8.5 4.5v4", "M15.5 4.5v4", "M9 15l2 2 4-4"],
-  autres: ["M3.5 7.8A1.8 1.8 0 0 1 5.3 6h4l2 2.4h7.4a1.8 1.8 0 0 1 1.8 1.8v7.8a1.8 1.8 0 0 1-1.8 1.8H5.3a1.8 1.8 0 0 1-1.8-1.8z"],
+  autres: ["M4 4h6.5v6.5H4z", "M13.5 4H20v6.5h-6.5z", "M4 13.5h6.5V20H4z", "M13.5 13.5H20V20h-6.5z"], // quatre cases : les projets
 };
 
 export function traitsIcone(id) {
@@ -1528,5 +1585,505 @@ export function lignesEtatProjet(details) {
   }
   const gestes = (Array.isArray(d.gestes) ? d.gestes : []).map(texte).filter(Boolean);
   if (gestes.length > 0) lignes.push(["À faire", gestes.join(" · ")]);
+  return lignes;
+}
+
+// ---------- Onglet YouTube (Falling Pickaxe, Marble Conquest) et onglet Projets (StayGlow) : des phrases courtes, de gros chiffres ----------
+// Ces fonctions ne plantent jamais : une donnée absente ou d'un type inattendu ne donne rien (null, [] ou « ? »), jamais une erreur.
+
+const INSTANT_ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
+const JOURS_COURTS = ["dim", "lun", "mar", "mer", "jeu", "ven", "sam"];
+const entierPositif = (n) => Number.isInteger(n) && n >= 0;
+const texteCourt = (v, max) => (typeof v === "string" && v.trim() ? abreger(v, max) : "");
+const pluriel = (n, mot) => `${formaterNombre(n)} ${mot}${n > 1 ? "s" : ""}`;
+const majuscule = (t) => (t ? t.charAt(0).toUpperCase() + t.slice(1) : t);
+
+// L'instant en millisecondes d'une date ISO avec heure (« 2027-01-03T16:00:00Z ») ; null pour un simple jour ou une valeur illisible.
+function instantIso(v) {
+  if (typeof v !== "string" || !INSTANT_ISO.test(v)) return null;
+  const t = Date.parse(v);
+  return Number.isNaN(t) ? null : t;
+}
+
+// Minuit à Paris le jour « AAAA-MM-JJ », en ISO UTC (« 2026-12-30T23:00:00Z ») ; null si le jour n'existe pas.
+function debutDuJourParis(jour) {
+  const d = jourDuCalendrier(jour);
+  if (!d) return null;
+  for (const decalage of [1, 2]) { // Paris est à UTC+1 l'hiver, UTC+2 l'été
+    const t = new Date(d.getTime() - decalage * HEURE);
+    if (jourParis(t) === jour && FORMAT_HEURE_PARIS.format(t) === "00:00") return t.toISOString().replace(".000Z", "Z");
+  }
+  return null;
+}
+
+// 57021 -> « 57 k », 2002658 -> « 2,0 M », 3000000 -> « 3 M » ; en entier sous 10 000 (« 1 970 ») ; « ? » si ce n'est pas un nombre.
+export function nombreCourt(n) {
+  if (!estNombre(n) || Math.abs(n) > Number.MAX_SAFE_INTEGER) return "?";
+  const signe = n < 0 ? "−" : "";
+  const a = Math.abs(n);
+  const entier = Math.round(a);
+  if (entier === 0) return "0";
+  if (entier < 10000) return `${signe}${formaterNombre(entier)}`;
+  const milliers = Math.round(a / 1000);
+  if (milliers < 1000) return `${signe}${milliers} k`;
+  const millions = a / 1e6;
+  if (millions >= 100) return `${signe}${Math.round(millions)} M`;
+  return `${signe}${Number.isInteger(millions) ? millions : millions.toFixed(1).replace(".", ",")} M`;
+}
+
+const SIGNE_MAX = 1e6; // au-delà, une évolution ou un gain par jour est abîmé (« +1e+308 % ») : rien n'est affiché
+const POURCENT_MAX = 100; // un taux ou une rétention
+const VALEUR_MAX = 1e12; // comme les adaptateurs : au-delà, une valeur lue est abîmée
+// Vrai pour un nombre fini entre 0 et `max` ; faux pour NaN, Infinity, 1e308 ou un négatif (la ligne est alors omise).
+const entre0Et = (x, max) => estNombre(x) && x >= 0 && x <= max;
+
+const avecSigne = (n, suite) => {
+  if (!estNombre(n) || Math.abs(n) > SIGNE_MAX) return "";
+  const r = Math.round(n);
+  return r > 0 ? `+${r}${suite}` : r < 0 ? `−${-r}${suite}` : `0${suite}`;
+};
+
+// « +15 % », « −72 % », « 0 % » ; chaîne vide si ce n'est pas un nombre.
+export const pourcentageSigne = (p) => avecSigne(p, " %");
+
+// « +20/j » ; chaîne vide si ce n'est pas un nombre.
+export const parJourSigne = (p) => avecSigne(p, "/j");
+
+// Un gain court avec son signe : « +14 k », « +142 », « −3 », « 0 » ; « ? » si ce n'est pas un nombre.
+export function ecartCourt(n) {
+  if (!estNombre(n)) return "?";
+  const r = Math.round(n);
+  return r > 0 ? `+${nombreCourt(r)}` : r < 0 ? `−${nombreCourt(-r)}` : "0";
+}
+
+// Le jour de Paris « AAAA-MM-JJ » d'un instant, seulement s'il tient en années à 4 chiffres (« 9999-12-31T23:59:59Z » est déjà
+// en l'an 10000 à Paris, « 0001-01-01 » s'écrirait « 1-01-01 ») ; null sinon.
+function jourParisSur(t) {
+  const jour = jourParis(new Date(t));
+  return jourDuCalendrier(jour) ? jour : null;
+}
+
+// « 03/01 » pour un jour « AAAA-MM-JJ » ou une date ISO (le jour de Paris) ; null sinon.
+export function dateCourte(v) {
+  const t = instantIso(v);
+  const jour = t !== null ? jourParisSur(t) : jourDuCalendrier(v) ? v : null;
+  return jour ? `${jour.slice(8, 10)}/${jour.slice(5, 7)}` : null;
+}
+
+// « dim 03/01 17 h », « lun 28/12 9 h 05 » à l'heure de Paris ; null si ce n'est pas une date avec heure (ou hors calendrier).
+export function momentCourt(iso) {
+  const t = instantIso(iso);
+  const jour = t !== null ? jourParisSur(t) : null;
+  if (jour === null) return null;
+  const [h, min] = FORMAT_HEURE_PARIS.format(new Date(t)).split(":");
+  return `${JOURS_COURTS[jourDuCalendrier(jour).getUTCDay()]} ${dateCourte(jour)} ${Number(h)} h${min === "00" ? "" : ` ${min}`}`;
+}
+
+// « rien le 01/01, 02/01 +1 » pour les jours sans vidéo ; null s'il n'y en a pas.
+function texteJoursVides(jours) {
+  const lisibles = (Array.isArray(jours) ? jours : []).map(dateCourte).filter(Boolean);
+  if (lisibles.length === 0) return null;
+  return `rien le ${lisibles.slice(0, 2).join(", ")}${lisibles.length > 2 ? ` +${lisibles.length - 2}` : ""}`;
+}
+
+const unDecimal = (x) => String(Math.round(x * 10) / 10).replace(".", ",");
+
+// ----- Falling Pickaxe -----
+
+const ETATS_LIVE = new Set(["direct", "pause", "arrete", "absent-youtube"]);
+const RESERVE_MIN = 4; // moins de 4 Shorts programmés : moins d'un jour de publication
+
+// L'état du live en un mot (badge), son ton, une précision courte et le mot de l'accueil (court). L'ancien champ live.en_cours suffit
+// si l'adaptateur ne donne pas encore live_etat. `maintenant` sert à dire depuis quand le live tourne (rien sans lui).
+export function etatLiveFp(details, maintenant) {
+  const d = objetSur(details);
+  const le = objetSur(d.live_etat);
+  const ancien = objetSur(d.live);
+  const etat = ETATS_LIVE.has(le.etat) ? le.etat : typeof ancien.en_cours === "boolean" ? (ancien.en_cours ? "direct" : "arrete") : null;
+  if (etat === "direct") {
+    const debut = instantIso(typeof le.depuis === "string" ? le.depuis : ancien.depuis);
+    const ecart = debut !== null && maintenant instanceof Date ? maintenant.getTime() - debut : NaN;
+    const parties = [
+      Number.isFinite(ecart) && ecart >= 0 ? `depuis ${dureeLisible(ecart)}` : null,
+      entierPositif(le.spectateurs) ? `${formaterNombre(le.spectateurs)} spectateur${le.spectateurs > 1 ? "s" : ""}` : null,
+    ].filter(Boolean);
+    return { etat, badge: "● En direct", ton: "ok", detail: parties.join(" · "), court: "● En direct" };
+  }
+  if (etat === "pause") {
+    const fin = dateCourte(le.pause_jusqu_au);
+    return { etat, badge: "Pause", ton: "info", detail: fin ? `jusqu'au ${fin}` : "", court: fin ? `Pause → ${fin}` : "Pause" };
+  }
+  if (etat === "arrete") return { etat, badge: "Live arrêté", ton: "neutre", detail: "", court: "Live arrêté" };
+  if (etat === "absent-youtube") return { etat, badge: "Absent de YouTube", ton: "erreur", detail: "le PC diffuse, YouTube ne voit rien", court: "Live absent de YouTube" };
+  return { etat: null, badge: "État inconnu", ton: "neutre", detail: "", court: "" };
+}
+
+// Vrai seulement quand le live est vraiment visible sur YouTube (pastille « ● », tuile rouge de l'accueil).
+export function enDirectFp(details) {
+  return etatLiveFp(details).etat === "direct";
+}
+
+// Les deux gros chiffres de la carte : abonnés (gain par jour sur 7 jours) et vues des Shorts par jour (moyenne 7 jours, évolution).
+export function tuilesFallingPickaxe(details) {
+  const d = objetSur(details);
+  const abonnes = objetSur(d.chaine).abonnes;
+  const shorts = objetSur(d.shorts_jour);
+  return [
+    { ton: "success", valeur: formaterNombre(abonnes), libelle: "abonnés", detail: parJourSigne(objetSur(d.abonnes_rythme).par_jour_7j) },
+    { ton: "accent", valeur: nombreCourt(shorts.moyenne_7j), libelle: "vues Shorts / jour", detail: pourcentageSigne(shorts.variation_pct) },
+  ];
+}
+
+const conditionLisible = (c) => typeof c.nom === "string" && estNombre(c.valeur) && estNombre(c.objectif) && c.objectif > 0;
+const uniteCondition = (nom) => (/abonn/i.test(nom) ? " abonnés" : /vue/i.test(nom) ? " vues" : /heure/i.test(nom) ? " h" : "");
+
+// « vers le 10/01 (estim.) », « pas avant 1 an (estim.) » (hors de portée), « atteint ✓ » ou « sans date estimée ».
+function dateDuPalier(palier) {
+  if (palier.atteint === true) return "atteint ✓";
+  const date = dateCourte(palier.date_estimee);
+  if (date) return `vers le ${date} (estim.)`;
+  return palier.date_estimee === null && listeSure(palier.conditions).some(conditionLisible) ? "pas avant 1 an (estim.)" : "sans date estimée";
+}
+
+// La ligne Monétisation : le premier palier pas encore atteint, la condition qui manque (les abonnés d'abord, sinon la plus avancée
+// des deux voies : vues des Shorts ou heures), sa barre (pct) et la date estimée. null sans palier lisible.
+export function ligneMonetisation(monetisation) {
+  const paliers = listeSure(objetSur(monetisation).paliers);
+  if (paliers.length === 0) return null;
+  const palier = paliers.find((p) => p.atteint !== true);
+  if (!palier) return { texte: "Tous les paliers atteints ✓", pct: 100, atteint: true };
+  const manquent = listeSure(palier.conditions).filter((c) => c.atteint !== true && conditionLisible(c));
+  const choix = manquent.find((c) => /abonn/i.test(c.nom))
+    ?? [...manquent].sort((a, b) => b.valeur / b.objectif - a.valeur / a.objectif)[0];
+  const nom = typeof palier.nom === "string" && palier.nom.trim() ? palier.nom.split(" (")[0].trim().toLowerCase() : "palier";
+  const condition = choix ? `${nombreCourt(choix.valeur)} / ${nombreCourt(choix.objectif)}${uniteCondition(choix.nom)}` : null;
+  return {
+    texte: [condition, `${abreger(nom, 30)} ${dateDuPalier(palier)}`].filter(Boolean).join(" · "),
+    pct: choix ? pourcentageQuota(choix.valeur, choix.objectif) : 0,
+    atteint: false,
+  };
+}
+
+// La ligne Réserve : « 21 Shorts prêts · jusqu'au 03/01 · rien le 01/01 » ; avertissement sous 4 Shorts. null sans nombre lisible.
+export function ligneReserve(reserve) {
+  const r = objetSur(reserve);
+  if (!entierPositif(r.nombre)) return null;
+  if (r.nombre === 0) return { texte: "Aucun Short programmé", ton: "avertissement" };
+  const jusqu = dateCourte(r.jusqu_au);
+  const parties = [
+    `${pluriel(r.nombre, "Short")} prêt${r.nombre > 1 ? "s" : ""}`,
+    jusqu ? `jusqu'au ${jusqu}` : null,
+    texteJoursVides(r.jours_vides),
+  ].filter(Boolean);
+  return { texte: parties.join(" · "), ton: r.nombre < RESERVE_MIN ? "avertissement" : "ok" };
+}
+
+// Le quota YouTube du jour : le total des deux projets (quota_total) d'abord, sinon celui de Falling Pickaxe seul. null s'il est illisible.
+export function quotaDuJour(details) {
+  const d = objetSur(details);
+  const total = objetSur(d.quota_total);
+  const seul = objetSur(d.quota);
+  const [utilise, plafond] = estNombre(total.utilise) || estNombre(total.plafond) ? [total.utilise, total.plafond] : [seul.unites, seul.limite];
+  if (!estNombre(utilise) || utilise < 0 || !estNombre(plafond) || plafond <= 0) return null;
+  const pct = pourcentageQuota(utilise, plafond);
+  return { utilise, plafond, pct, texte: `${formaterNombre(utilise)} / ${formaterNombre(plafond)} unités (${pct} %)` };
+}
+
+// Les rubriques repliées de la carte Falling Pickaxe, en lignes [nom, valeur] : monétisation détaillée, formats des Shorts, santé du live.
+// Une rubrique sans aucune donnée lisible n'existe pas.
+export function sectionsFp(details) {
+  const d = objetSur(details);
+  const sections = [];
+  const mo = objetSur(d.monetisation);
+  const monetisation = [];
+  for (const p of listeSure(mo.paliers)) {
+    if (typeof p.nom !== "string" || !p.nom.trim()) continue;
+    monetisation.push([abreger(p.nom, 40), dateDuPalier(p)]);
+    for (const c of listeSure(p.conditions).filter(conditionLisible)) {
+      monetisation.push([`· ${abreger(c.nom, 40)}`, `${nombreCourt(c.valeur)} / ${nombreCourt(c.objectif)}${c.atteint === true ? " ✓" : ""}`]);
+    }
+  }
+  const revenu = objetSur(mo.revenu_si_monetise_mois);
+  if (entre0Et(revenu.bas, VALEUR_MAX) && entre0Et(revenu.haut, VALEUR_MAX) && revenu.haut >= revenu.bas) {
+    monetisation.push(["Si la chaîne était monétisée", `${formaterNombre(Math.round(revenu.bas))} à ${formaterNombre(Math.round(revenu.haut))} € / mois (estim.)`]);
+  }
+  if (monetisation.length > 0 && dateCourte(d.analytics_jour)) monetisation.push(["Chiffres Analytics au", dateCourte(d.analytics_jour)]);
+  if (monetisation.length > 0) sections.push({ titre: "Monétisation", lignes: monetisation });
+
+  const formats = [];
+  const bloques = objetSur(d.shorts_bloques).nombre;
+  if (entierPositif(bloques)) formats.push(["Shorts bloqués (sous 100 vues après 24 h)", formaterNombre(bloques)]);
+  for (const f of listeSure(d.formats)) {
+    if (typeof f.format !== "string" || !f.format.trim() || !estNombre(f.mediane) || f.mediane < 0) continue;
+    const nombre = entierPositif(f.nombre) ? ` · ${pluriel(f.nombre, "Short")}` : "";
+    formats.push([abreger(f.format, 30), `médiane ${nombreCourt(f.mediane)} vues${nombre}`]);
+  }
+  if (formats.length > 0) sections.push({ titre: "Formats des Shorts", lignes: formats });
+
+  const sl = objetSur(d.sante_live);
+  const sante = [];
+  if (entre0Et(sl.spectateurs_moyens_7j, VALEUR_MAX)) sante.push(["Spectateurs moyens (7 j)", unDecimal(sl.spectateurs_moyens_7j)]);
+  if (entierPositif(sl.jours_sans_live_7j)) sante.push(["Jours sans live (7 j)", formaterNombre(sl.jours_sans_live_7j)]);
+  if (sante.length > 0) sections.push({ titre: "Santé du live", lignes: sante });
+  return sections;
+}
+
+// La seule alerte montrée sur une carte : une vraie panne (niveau erreur) ; le reste attend dans « À faire » de l'accueil.
+export function alerteDeCarte(details) {
+  const a = listeSure(objetSur(details).a_faire).find((t) => t.niveau === "erreur" && typeof t.texte === "string" && t.texte.trim());
+  return a ? { niveau: "erreur", texte: abreger(a.texte, 120) } : null;
+}
+
+// ----- Marble Conquest -----
+
+// Les deux gros chiffres : vues par jour (moyenne 7 jours, évolution) et vues au total (abonnés gagnés).
+export function tuilesMarble(details) {
+  const d = objetSur(details);
+  const v = objetSur(d.vues);
+  return [
+    { ton: "accent", valeur: nombreCourt(v.par_jour_7j), libelle: "vues / jour", detail: pourcentageSigne(v.variation_pct) },
+    { ton: "success", valeur: nombreCourt(v.total), libelle: "vues au total", detail: entierPositif(d.abonnes_gagnes) ? `+${pluriel(d.abonnes_gagnes, "abonné")}` : "" },
+  ];
+}
+
+// « Épisode 7 : dim 03/01 17 h · 28 Shorts jusqu'au 04/01 · rien le 02/01 » ; null sans rien de lisible.
+export function ligneProchainMarble(programme) {
+  const p = objetSur(programme);
+  const parties = [];
+  const moment = momentCourt(p.prochaine_longue);
+  if (moment) parties.push(`${texteCourt(p.titre_longue, 40) || "Vidéo longue"} : ${moment}`);
+  if (entierPositif(p.shorts_a_venir)) {
+    const jusqu = dateCourte(p.jusqu_au);
+    parties.push(p.shorts_a_venir === 0 ? "aucun Short programmé" : `${pluriel(p.shorts_a_venir, "Short")}${jusqu ? ` jusqu'au ${jusqu}` : ""}`);
+  }
+  const vides = texteJoursVides(p.jours_vides);
+  if (vides && parties.length > 0) parties.push(vides);
+  return parties.length > 0 ? parties.join(" · ") : null;
+}
+
+const VERDICT_POSITIF = /étendre|garder|meilleur|mieux|gagn/i;
+const ESSAIS_MAX = 4;
+
+// « Moments ×0,7 ✖ · Début rapide ×2,8 ✅ » : un mot par essai, son effet, son verdict en icône (⏳ en cours ou sans verdict).
+export function ligneEssais(essais) {
+  const lisibles = listeSure(essais).filter((e) => typeof e.nom === "string" && e.nom.trim()).slice(0, ESSAIS_MAX);
+  if (lisibles.length === 0) return null;
+  return lisibles.map((e) => {
+    const verdict = texteCourt(e.verdict, 80);
+    const icone = e.etat === "en-cours" || !verdict ? "⏳" : VERDICT_POSITIF.test(verdict) ? "✅" : "✖";
+    return [abreger(e.nom, 20), texteCourt(e.effet, 10), icone].filter(Boolean).join(" ");
+  }).join(" · ");
+}
+
+// « Dernier passage il y a 29 min · prochain dim 27/12 21 h » ; null sans date lisible.
+export function ligneRoutineMarble(routine, maintenant) {
+  const r = objetSur(routine);
+  const parties = [];
+  if (instantIso(r.dernier_passage) !== null && maintenant instanceof Date) parties.push(`Dernier passage ${ageLisible(r.dernier_passage, maintenant)}`);
+  const prochain = momentCourt(r.prochain);
+  if (prochain) parties.push(`prochain ${prochain}`);
+  return parties.length > 0 ? parties.join(" · ") : null;
+}
+
+const HEURE_COURTE = /^\d{1,2} h$/;
+
+// Les rubriques repliées de la carte Marble : plus de chiffres, monétisation (paliers de YouTube), étape du projet.
+export function sectionsMarble(details, maintenant) {
+  const d = objetSur(details);
+  const v = objetSur(d.vues);
+  const sections = [];
+  const chiffres = [];
+  const vues = (n) => `${formaterNombre(Math.round(n))} vue${Math.round(n) > 1 ? "s" : ""}`;
+  if (entre0Et(d.retention_pct, POURCENT_MAX)) chiffres.push(["Rétention moyenne", `${Math.round(d.retention_pct)} %`]);
+  if (entre0Et(v.mediane_short, VALEUR_MAX)) chiffres.push(["Médiane d'un Short", vues(v.mediane_short)]);
+  if (entre0Et(v.mediane_longue, VALEUR_MAX)) chiffres.push(["Médiane d'une longue", vues(v.mediane_longue)]);
+  if (entre0Et(v.record, VALEUR_MAX)) chiffres.push(["Record", vues(v.record)]);
+  if (pourcentageSigne(d.tendance_pct)) chiffres.push(["Tendance des Shorts", pourcentageSigne(d.tendance_pct)]);
+  if (entierPositif(d.j_aime)) chiffres.push(["J'aime", formaterNombre(d.j_aime)]);
+  if (entierPositif(d.commentaires)) chiffres.push(["Commentaires", formaterNombre(d.commentaires)]);
+  const heures = (Array.isArray(d.meilleures_heures) ? d.meilleures_heures : []).filter((h) => typeof h === "string" && HEURE_COURTE.test(h)).slice(0, 3);
+  if (heures.length > 0) chiffres.push(["Meilleures heures", heures.join(", ")]);
+  if (chiffres.length > 0) sections.push({ titre: "Plus de chiffres", lignes: chiffres });
+
+  const mo = objetSur(d.monetisation);
+  const monetisation = [];
+  if (entierPositif(mo.abonnes_gagnes)) monetisation.push(["Abonnés gagnés", `${formaterNombre(mo.abonnes_gagnes)} / 500`]);
+  if (entre0Et(mo.vues_shorts_90j, VALEUR_MAX)) monetisation.push(["Vues Shorts (90 j)", `${nombreCourt(mo.vues_shorts_90j)} / 3 M`]);
+  if (entre0Et(mo.heures_longues, VALEUR_MAX)) monetisation.push(["Heures des vidéos longues", `${unDecimal(mo.heures_longues)} / 3 000 h`]);
+  if (monetisation.length > 0) sections.push({ titre: "Monétisation", lignes: monetisation });
+
+  const routine = ligneRoutineMarble(d.routine, maintenant);
+  const etape = [...(routine ? [["Routine", routine]] : []), ...lignesEtatProjet(d.etat)];
+  if (etape.length > 0) sections.push({ titre: "Étape du projet", lignes: etape });
+  return sections;
+}
+
+// Les trois meilleurs Shorts de la semaine : { titre, meta, id } ; un identifiant de vidéo douteux écarte la ligne (le lien serait faux).
+export function topShorts(liste) {
+  return listeSure(liste)
+    .filter((s) => typeof s.id === "string" && ID_VIDEO.test(s.id))
+    .slice(0, 3)
+    .map((s) => ({ titre: texteCourt(s.titre, 80) || "(sans titre)", meta: entierPositif(s.vues) ? pluriel(s.vues, "vue") : "", id: s.id }));
+}
+
+// ----- StayGlow (seulement des nombres : jamais un nom de société, une adresse ou un texte de mail) -----
+
+// Les deux gros chiffres : mails envoyés (et le prochain palier : 100 = premier signal, 300 = bilan) et réponses.
+export function tuilesStayGlow(details) {
+  const d = objetSur(details);
+  const m = objetSur(d.mails);
+  const r = objetSur(d.reponses);
+  let palier = "";
+  if (entierPositif(m.total)) {
+    if (Number.isInteger(m.premier_signal) && m.premier_signal > 0 && m.total < m.premier_signal) palier = `→ ${formaterNombre(m.premier_signal)}`;
+    else if (Number.isInteger(m.bilan) && m.bilan > 0) palier = m.total < m.bilan ? `→ ${formaterNombre(m.bilan)}` : "bilan atteint ✓";
+  }
+  const detail = [
+    entierPositif(r.non) ? `${formaterNombre(r.non)} non` : null,
+    entierPositif(r.autres) && r.autres > 0 ? pluriel(r.autres, "question") : null,
+    entierPositif(r.stop) ? `${formaterNombre(r.stop)} STOP` : null,
+  ].filter(Boolean).join(" · ");
+  return [
+    { ton: "accent", valeur: formaterNombre(entierPositif(m.total) ? m.total : NaN), libelle: "mails envoyés", detail: palier },
+    {
+      ton: entierPositif(r.oui) && r.oui > 0 ? "success" : "neutre", valeur: entierPositif(r.oui) ? `${formaterNombre(r.oui)} oui` : "?",
+      libelle: "réponses", detail: entierPositif(r.oui) ? detail : "",
+    },
+  ];
+}
+
+// La ligne Envoi : { ton, texte } selon l'état de la tâche d'envoi (en marche, pause, bloqué, férié, week-end, pas tourné).
+export function etatEnvoiStayGlow(envoi) {
+  const e = objetSur(envoi);
+  const prochain = momentCourt(e.prochain_passage);
+  const fin = dateCourte(e.fin);
+  const raison = texteCourt(e.raison, 80);
+  const finTexte = fin ? `fin le ${fin}` : null;
+  const reprise = (mot) => [mot, prochain ? `reprise ${prochain}` : null, finTexte].filter(Boolean).join(" · ");
+  if (e.etat === "en-marche") return { ton: "ok", texte: ["En marche", prochain ? `prochain ${prochain}` : null, finTexte].filter(Boolean).join(" · ") };
+  if (e.etat === "pause") return { ton: "erreur", texte: raison ? `En pause : ${raison}` : "En pause" };
+  if (e.etat === "bloque") return { ton: "erreur", texte: raison ? `Bloqué : ${raison}` : "Bloqué" };
+  if (e.etat === "ferie") return { ton: "neutre", texte: reprise("Férié") };
+  if (e.etat === "week-end") return { ton: "neutre", texte: reprise("Week-end") };
+  if (e.etat === "pas-tourne") return { ton: "avertissement", texte: raison ? majuscule(raison) : "Pas d'envoi aujourd'hui (PC éteint ?)" };
+  return { ton: "neutre", texte: "État inconnu" };
+}
+
+const TON_SANTE = { vert: "ok", orange: "avertissement", rouge: "erreur" };
+
+// La ligne Santé : la couleur de la règle de pause (rebonds + STOP), les deux taux. Sans couleur : aucune société contactée.
+export function ligneSanteStayGlow(details) {
+  const d = objetSur(details);
+  if (!Object.hasOwn(TON_SANTE, d.sante)) return { ton: "neutre", couleur: null, texte: "Aucune société contactée" };
+  const t = objetSur(d.taux);
+  const parties = [
+    majuscule(d.sante),
+    entre0Et(t.rebonds_pct, POURCENT_MAX) ? `rebonds ${unDecimal(t.rebonds_pct)} %` : null,
+    entre0Et(t.stop_pct, POURCENT_MAX) ? `STOP ${unDecimal(t.stop_pct)} %` : null,
+  ].filter(Boolean);
+  return { ton: TON_SANTE[d.sante], couleur: d.sante, texte: parties.join(" · ") };
+}
+
+const STOCK_MIN_STAYGLOW = 60; // la recherche de sociétés se relance sous ce stock (stayglow/auto.py)
+
+// La ligne Stock : « 72 prêtes · 80 à approuver · 217 en réserve » ; avertissement sous 60. null sans stock lisible.
+export function ligneStockStayGlow(societes) {
+  const s = objetSur(societes);
+  if (!entierPositif(s.stock)) return null;
+  const parties = [
+    `${formaterNombre(s.stock)} prête${s.stock > 1 ? "s" : ""}`,
+    entierPositif(s.a_approuver) && s.a_approuver > 0 ? `${formaterNombre(s.a_approuver)} à approuver` : null,
+    entierPositif(s.reserve) && s.reserve > 0 ? `${formaterNombre(s.reserve)} en réserve` : null,
+  ].filter(Boolean);
+  return { ton: s.stock < STOCK_MIN_STAYGLOW ? "avertissement" : "ok", texte: parties.join(" · ") };
+}
+
+const PAR_JOUR_MAX = 14;
+
+// Les rubriques repliées de la carte StayGlow : entonnoir, mails par jour, estimation, argent, photos et contacts. Que des nombres.
+export function sectionsStayGlow(details) {
+  const d = objetSur(details);
+  const sections = [];
+  const ajouter = (titre, lignes) => { if (lignes.length > 0) sections.push({ titre, lignes }); };
+  const nombre = (n) => (entierPositif(n) ? formaterNombre(n) : null);
+
+  const so = objetSur(d.societes);
+  const r = objetSur(d.reponses);
+  const taux = objetSur(d.taux);
+  const entonnoir = [];
+  if (nombre(so.base)) entonnoir.push(["En base", `${nombre(so.base)} sociétés`]);
+  if (nombre(so.contactees)) entonnoir.push(["Contactées", nombre(so.contactees)]);
+  if (entierPositif(r.oui) && entierPositif(r.non) && entierPositif(r.autres)) {
+    const pct = entre0Et(taux.reponse_pct, POURCENT_MAX) ? ` (${unDecimal(taux.reponse_pct)} %)` : "";
+    entonnoir.push(["Réponses", `${formaterNombre(r.oui + r.non + r.autres)}${pct}`]);
+    entonnoir.push(["Oui · non · questions", [r.oui, r.non, r.autres].map(formaterNombre).join(" · ")]);
+  }
+  if (nombre(r.stop)) entonnoir.push(["STOP", nombre(r.stop)]);
+  if (nombre(r.rebonds)) entonnoir.push(["Rebonds", nombre(r.rebonds)]);
+  if (nombre(so.exclues)) entonnoir.push(["Exclues", nombre(so.exclues)]);
+  ajouter("Entonnoir", entonnoir);
+
+  const m = objetSur(d.mails);
+  const parJour = [];
+  if (nombre(m.premiers)) parJour.push(["Premiers mails", nombre(m.premiers)]);
+  if (nombre(m.relances)) parJour.push(["Relances", nombre(m.relances)]);
+  for (const j of listeSure(m.par_jour).filter((j) => jourDuCalendrier(j.jour) && entierPositif(j.n)).slice(-PAR_JOUR_MAX)) {
+    parJour.push([dateCourte(j.jour), formaterNombre(j.n)]);
+  }
+  ajouter("Mails par jour", parJour);
+
+  const e = objetSur(d.estimation);
+  const estimation = [];
+  if (Number.isInteger(e.mails_par_client) && e.mails_par_client > 0) estimation.push(["Mails par client", `≈ ${formaterNombre(e.mails_par_client)} (estim.)`]);
+  if (entre0Et(e.clients_attendus, VALEUR_MAX)) {
+    estimation.push(["Clients attendus", `${String(Math.round(e.clients_attendus * 100) / 100).replace(".", ",")} (estim.)`]);
+  }
+  if (dateCourte(m.date_bilan_estimee)) {
+    estimation.push([Number.isInteger(m.bilan) && m.bilan > 0 ? `Bilan des ${formaterNombre(m.bilan)} mails` : "Bilan", `vers le ${dateCourte(m.date_bilan_estimee)} (estim.)`]);
+  }
+  const plafond = objetSur(d.envoi).plafond_jour;
+  // (le plafond vient du manifeste : un réglage recopié de la config de StayGlow, pas une mesure)
+  if (estimation.length > 0 && Number.isInteger(plafond) && plafond > 0) estimation.push(["Plafond (réglage)", `${formaterNombre(plafond)} mails / jour`]);
+  ajouter("Estimation", estimation);
+
+  const c = objetSur(d.clients);
+  const euros = (x) => (estNombre(x) && x >= 0 && x < 1e10 ? formaterMontant(Math.round(x * 100), "€") : null);
+  const argent = [];
+  if (nombre(c.nombre)) argent.push(["Clients", nombre(c.nombre)]);
+  if (euros(c.ca_eur)) argent.push(["Chiffre d'affaires", euros(c.ca_eur)]);
+  if (euros(d.couts_eur)) argent.push(["Coûts", euros(d.couts_eur)]);
+  ajouter("Argent", argent);
+
+  const p = objetSur(d.photos_chronometrees);
+  const photos = [];
+  if (entierPositif(p.fait) && Number.isInteger(p.objectif) && p.objectif > 0) photos.push(["Photos chronométrées", `${formaterNombre(p.fait)} / ${formaterNombre(p.objectif)}`]);
+  if (nombre(d.contacts_manuels)) photos.push(["Contacts manuels", nombre(d.contacts_manuels)]);
+  ajouter("Photos et contacts", photos);
+  return sections;
+}
+
+// ----- Onglet Projets et bilan de l'accueil -----
+
+// L'onglet Projets : StayGlow en tête, les autres projets (dossiers, git, état de projet) repliés dessous. Sans carte dédiée, rien n'est replié.
+export function repartirProjetsAutres(projets) {
+  const liste = Array.isArray(projets) ? projets.filter((p) => p && typeof p === "object") : [];
+  const enTete = liste.filter((p) => p.adaptateur === "stayglow");
+  return enTete.length === 0 ? { enTete: liste, replies: [] } : { enTete, replies: liste.filter((p) => p.adaptateur !== "stayglow") };
+}
+
+// Les lignes du bilan de la semaine pour les deux chaînes et StayGlow : [nom, texte] ; rien pour ce qu'on ne sait pas.
+export function lignesBilanProjets(bilan) {
+  const b = objetSur(bilan);
+  const lignes = [];
+  const yt = objetSur(b.youtube);
+  const youtube = [
+    Number.isInteger(yt.abonnes7j) ? `${ecartCourt(yt.abonnes7j)} abonnés` : null,
+    estNombre(yt.vuesJour) && yt.vuesJour >= 0 ? `${nombreCourt(yt.vuesJour)} vues/j` : null,
+  ].filter(Boolean);
+  if (youtube.length > 0) lignes.push(["YouTube FP", youtube.join(" · ")]);
+  const vues7j = objetSur(b.marble).vues7j;
+  if (estNombre(vues7j)) lignes.push(["Marble", `${ecartCourt(vues7j)} vues`]);
+  const sg = objetSur(b.stayglow);
+  if (entierPositif(sg.mails)) lignes.push(["StayGlow", [`${formaterNombre(sg.mails)} mails`, entierPositif(sg.oui) ? `${formaterNombre(sg.oui)} oui` : null].filter(Boolean).join(" · ")]);
   return lignes;
 }
