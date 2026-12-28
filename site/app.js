@@ -19,6 +19,7 @@ import {
   dateCourte, etatLiveFp, tuilesFallingPickaxe, ligneMonetisation, ligneReserve, quotaDuJour, sectionsFp, alerteDeCarte,
   tuilesMarble, ligneProchainMarble, ligneEssais, sectionsMarble, topShorts,
   tuilesStayGlow, etatEnvoiStayGlow, ligneSanteStayGlow, ligneStockStayGlow, sectionsStayGlow, repartirProjetsAutres, lignesBilanProjets,
+  lienDiscussionClaude,
 } from "./lib.js";
 import { deriverCle, dechiffrer, dechiffrerOctets } from "./chiffre.js";
 
@@ -2608,7 +2609,32 @@ function carteSure(projet, maintenant, construire) {
   }
 }
 
+// Le bouton « 💬 Discussion Claude » en bas de la carte, quand le manifeste donne la discussion du projet.
+function boutonDiscussion(projet) {
+  const tactile = window.matchMedia("(pointer: coarse)").matches;
+  const url = lienDiscussionClaude(projet.discussion_claude, tactile);
+  if (!url) return null;
+  const a = el("a", "lien lien-discussion", "💬 Discussion Claude");
+  a.href = url;
+  if (tactile) {
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+  }
+  return a;
+}
+
 function carteDuProjet(projet, maintenant) {
+  const carte = carteDuProjetSeule(projet, maintenant);
+  try {
+    const bouton = boutonDiscussion(projet);
+    if (bouton) carte.append(el("div", "acces-discussion"), bouton);
+  } catch {
+    // le bouton est un plus : la carte reste affichée sans lui
+  }
+  return carte;
+}
+
+function carteDuProjetSeule(projet, maintenant) {
   if (projet.adaptateur === "bot-concours" && projet.statut === "ok") return carteSure(projet, maintenant, carteConcours);
   if (projet.adaptateur === "agenda-videos" && projet.statut === "ok") return carteSure(projet, maintenant, carteAgenda);
   if (projet.adaptateur === "produits-numeriques" && projet.statut === "ok") return carteSure(projet, maintenant, carteProduits);

@@ -108,6 +108,14 @@ export function alertesFalling(details, maintenant) {
   return alertes.sort((a, b) => GRAVITE[a.niveau] - GRAVITE[b.niveau]);
 }
 
+// Le bouton « Discussion Claude » d'une carte (28/12/2026). La page fait le lien elle-même, à partir d'un identifiant bien formé :
+// sur l'ordinateur, l'appli Claude s'ouvre sur la discussion du projet ; sur le téléphone, Claude (claude.ai/code), où elle est dans la liste.
+const ID_DISCUSSION_CLAUDE = /^local_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+export function lienDiscussionClaude(id, tactile) {
+  if (typeof id !== "string" || !ID_DISCUSSION_CLAUDE.test(id)) return null;
+  return tactile ? "https://claude.ai/code" : `claude://claude.ai/epitaxy/${id}`;
+}
+
 // Un lien venu des données n'est suivi que s'il mène à YouTube, en https, sans identifiants ni port.
 export function lienSur(url) {
   if (typeof url !== "string" || /[\s\u0000-\u001f\u007f]/.test(url)) return null;

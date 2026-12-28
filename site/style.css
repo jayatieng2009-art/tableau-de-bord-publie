@@ -106,6 +106,8 @@ dd { margin: 0; overflow-wrap: anywhere; }
 }
 .lien:hover { border-color: var(--accent); }
 .lien-principal { background: var(--accent); color: var(--accent-texte); border-color: var(--accent); }
+.acces-discussion { height: 12px; }
+.lien-discussion { width: 100%; justify-content: center; }
 
 .alerte { margin: 0 0 8px; padding: 8px 12px; border-radius: 8px; border-left: 4px solid var(--bordure); }
 .alerte-info { color: var(--discret); }
