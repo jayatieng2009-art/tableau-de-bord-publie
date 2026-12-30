@@ -133,6 +133,9 @@ dd { margin: 0; overflow-wrap: anywhere; }
 .fp-section { margin-top: 12px; border-top: 1px solid var(--bordure); }
 .fp-section > summary { display: flex; align-items: center; min-height: 44px; font-size: 0.95rem; font-weight: 700; cursor: pointer; }
 .fp-section[open] > summary { margin-bottom: 4px; }
+/* Le volet « Monétisation · … » de Falling Pickaxe : la barre de progression passe sous le titre, visible volet fermé. */
+.fp-resume-barre { flex-wrap: wrap; padding-bottom: 6px; }
+.fp-resume-barre .barre-fine { flex-basis: 100%; }
 .fp-liste { margin: 0; padding: 0; list-style: none; }
 .fp-ligne { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; padding: 8px 0; border-top: 1px solid var(--bordure); }
 .fp-titre { flex: 1 1 220px; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
@@ -238,11 +241,18 @@ button.grosse-tuile { cursor: pointer; }
   border: 0; border-top: 1px solid var(--bordure); background: transparent; color: var(--texte); font: inherit; text-align: left; cursor: pointer;
 }
 .cmd-titre + .faire-ligne { border-top: 0; }
+/* L'accueil n'a plus de titre « À faire » : la première ligne de la carte n'a pas de trait au-dessus. */
+.accueil .carte > .faire-ligne:first-child { border-top: 0; }
+.accueil .carte > .accueil-rdv:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
 .faire-point { flex: 0 0 10px; width: 10px; height: 10px; margin-top: 7px; border-radius: 50%; background: var(--alerte-texte); }
 .faire-point-erreur { background: var(--erreur-texte); }
 .faire-corps { display: flex; flex-direction: column; min-width: 0; }
 .faire-nom { font-weight: 700; }
-.faire-texte { color: var(--discret); font-size: 0.875rem; overflow-wrap: anywhere; }
+/* Deux lignes au plus (80 caractères, lib.js) : sur téléphone, l'échéance ou le chiffre de la fin reste lisible au lieu d'être coupé. */
+.faire-texte {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden;
+  color: var(--discret); font-size: 0.875rem; overflow-wrap: anywhere;
+}
 .accueil-rdv { margin: 12px 0 4px; padding-top: 10px; border-top: 1px solid var(--bordure); font-size: 0.9rem; }
 
 /* ---------- Concours : un concours à la fois ---------- */
@@ -266,16 +276,10 @@ button.grosse-tuile { cursor: pointer; }
 .bouton-refuser { background: var(--erreur-fond); border-color: transparent; color: var(--erreur-texte); }
 .bouton-publier { background: var(--ok-fond); border-color: transparent; color: var(--ok-texte); }
 
-/* ---------- Boutique : produits en vignettes ---------- */
-.produits-mini { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin: 0 0 12px; }
-.produit-mini {
-  display: flex; flex-direction: column; justify-content: space-between; gap: 4px; min-height: 72px; min-width: 0; padding: 10px 12px;
-  border: 1px solid var(--bordure); border-radius: 12px; background: var(--carte); color: var(--texte); text-decoration: none;
-}
-a.produit-mini:hover { border-color: var(--accent); }
-.pm-nom { font-size: 0.875rem; font-weight: 700; overflow-wrap: anywhere; }
-.pm-prix { color: var(--discret); font-size: 0.8125rem; font-weight: 600; }
+/* ---------- Boutique : cartes rangées dans les volets ---------- */
 .carte-imbriquee { border: 0; padding: 0; background: transparent; }
+/* Le titre du volet nomme déjà la carte, et le ↻ de la carte Boutique fait la même chose : les badges restent. */
+.carte-imbriquee > .fp-entete > h3, .carte-imbriquee > .fp-entete > .bouton { display: none; }
 
 /* ---------- Page en ligne : mot de passe ---------- */
 .verrou { display: flex; flex-direction: column; gap: 12px; max-width: 420px; margin: 24px auto; padding: 16px; background: var(--carte); border: 1px solid var(--bordure); border-radius: 12px; }
@@ -341,10 +345,10 @@ body.entree .accueil .carte, body.entree .cartes > .carte { animation-delay: 0.2
 .panneau.entrant { animation: entre-de-droite 0.26s var(--elan) backwards; }
 
 /* Au toucher, ça s'enfonce un peu ; au survol et au relâchement, ça revient en douceur. */
-.bouton, .lien, .puce, .onglet, .grosse-tuile, .faire-ligne, .produit-mini {
+.bouton, .lien, .puce, .onglet, .grosse-tuile, .faire-ligne {
   transition: transform 0.14s var(--elan), background-color 0.2s, border-color 0.2s, color 0.2s, filter 0.2s;
 }
-.bouton:active, .lien:active, .puce:active, .onglet:active, button.grosse-tuile:active, .faire-ligne:active, a.produit-mini:active { transform: scale(0.96); }
+.bouton:active, .lien:active, .puce:active, .onglet:active, button.grosse-tuile:active, .faire-ligne:active { transform: scale(0.96); }
 .bouton:not(:disabled):hover, .lien:hover { filter: brightness(1.12); }
 
 /* ---------- Accueil : la phrase du jour ---------- */
