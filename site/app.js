@@ -224,10 +224,11 @@ function iconeSvg(id) {
 
 // Au premier affichage, les gros chiffres « comptent » de 0 à leur valeur ; le texte d'origine est remis exactement à la fin.
 const DUREE_COMPTE_MS = 750;
-function animerChiffres(racine) {
-  if (sansMouvement() || !document.body.classList.contains("entree")) return;
+function animerChiffres(racine, demande = false) {
+  if (sansMouvement() || !(demande || document.body.classList.contains("entree"))) return;
   for (const noeud of racine.querySelectorAll(".gt-valeur, .tuile-valeur")) {
-    const texte = noeud.textContent;
+    const texte = noeud.dataset.valeur ?? noeud.textContent;
+    noeud.dataset.valeur = texte;
     const cible = entierAnimable(texte);
     if (cible === null || cible === 0) continue;
     const debut = performance.now() + 150; // après l'apparition de la tuile
@@ -391,7 +392,11 @@ function bouton(texte, classe, auClic) {
 
 // Le bouton « ↻ » des cartes : recharge les données (le même partout), lu « Actualiser » par les lecteurs d'écran.
 function boutonActualiser() {
-  const b = bouton("↻", "bouton-secondaire", () => charger(true));
+  const b = bouton("↻", "bouton-secondaire actualiser", () => {
+    b.classList.add("tourne");
+    charger(true);
+  });
+  b.addEventListener("animationend", () => b.classList.remove("tourne"));
   b.setAttribute("aria-label", "Actualiser");
   b.title = "Actualiser";
   return b;
@@ -1331,6 +1336,7 @@ function pileConcours(cartes, maintenant) {
       if (tranche || !decisionsDisponibles) return;
       tranche = true;
       decider(c.code, action, p.titre);
+      if (action === "ok") confettis();
       annoncer(`${action === "ok" ? "✅ Publié" : "❌ Refusé"} : ${abreger(p.titre, 45)}`, { libelle: "Annuler", auClic: () => annulerDecision(c.code) });
       if (sansMouvement()) {
         dessiner();
@@ -2697,23 +2703,39 @@ function barreDOnglets(onglets, panneaux, projets) {
   barre.setAttribute("role", "tablist");
   barre.setAttribute("aria-label", "Rubriques du tableau");
   const boutons = [];
+  const curseur = el("span", "onglet-curseur");
+  curseur.setAttribute("aria-hidden", "true");
+  barre.style.setProperty("--n", String(onglets.length));
+  barre.append(curseur);
+  let finEntree = 0;
   // `anime` : le panneau glisse en douceur quand c'est l'utilisateur qui change de rubrique (pas au simple redessin de la page).
   const choisir = (id, focus = false, anime = false) => {
+    const rang = (cle) => onglets.findIndex((o) => o.id === cle);
+    const versLaGauche = rang(id) < rang(ongletActif);
     ongletActif = id;
+    barre.style.setProperty("--i", String(Math.max(0, rang(id))));
     memoriserOnglet(id);
     for (const b of boutons) {
       const actif = b.dataset.onglet === id;
       b.setAttribute("aria-selected", String(actif));
       b.tabIndex = actif ? 0 : -1;
       if (actif && focus) b.focus();
+      b.classList.remove("saute");
+      if (actif && anime) {
+        void b.offsetWidth;
+        b.classList.add("saute");
+      }
     }
     for (const [cle, panneau] of panneaux) panneau.hidden = cle !== id;
     const arrivant = panneaux.get(id);
     if (anime && arrivant && !sansMouvement()) {
-      arrivant.classList.remove("entrant");
+      arrivant.classList.remove("entrant", "depuis-gauche");
       void arrivant.offsetWidth; // relance l'animation même si l'on rechoisit la même rubrique
       arrivant.classList.add("entrant");
-      arrivant.addEventListener("animationend", () => arrivant.classList.remove("entrant"), { once: true });
+      arrivant.classList.toggle("depuis-gauche", versLaGauche);
+      clearTimeout(finEntree); // après les dernières cartes (un « animationend » d'enfant couperait les autres)
+      finEntree = setTimeout(() => arrivant.classList.remove("entrant", "depuis-gauche"), 900);
+      animerChiffres(arrivant, true);
     }
   };
   onglets.forEach((o, i) => {
@@ -3017,7 +3039,7 @@ async function chargerUneFois(force = false) {
     ecrireSousTitre(paquet, new Date());
     return;
   }
-  const ouvertes = Array.from(document.querySelectorAll("details.fp-section")).map((d) => d.open);
+  const ouvertes = Array.from(document.querySelectorAll("details.fp-section, details.autres-projets")).map((d) => d.open);
   const haut = window.scrollY;
   try {
     afficher(paquet);
@@ -3028,7 +3050,7 @@ async function chargerUneFois(force = false) {
   derniereEmpreinte = empreinte;
   dernierRenduMs = Date.now();
   // La page se redessine : on garde les sections que l'utilisateur avait ouvertes ou fermées (même structure seulement) et sa place.
-  const sections = Array.from(document.querySelectorAll("details.fp-section"));
+  const sections = Array.from(document.querySelectorAll("details.fp-section, details.autres-projets"));
   if (sections.length === ouvertes.length) sections.forEach((d, i) => { d.open = ouvertes[i]; });
   if (haut > 0) window.scrollTo(0, haut);
   if (!entreeTerminee) {
@@ -3077,6 +3099,45 @@ function installerTirerPourActualiser() {
     if (actualiser) charger(true);
   }, { passive: true });
   document.addEventListener("touchcancel", reinitialiser, { passive: true });
+}
+
+document.addEventListener("click", (e) => {
+  const titre = e.target instanceof Element ? e.target.closest("summary") : null;
+  if (titre && titre.parentElement && !titre.parentElement.open) titre.parentElement.classList.add("deplie");
+});
+// Une onde part de l'endroit touché, sur les boutons, les tuiles et les lignes « à faire ».
+document.addEventListener("pointerdown", (e) => {
+  if (sansMouvement() || !(e.target instanceof Element)) return;
+  const cible = e.target.closest(".bouton, .lien, button.grosse-tuile, .faire-ligne");
+  if (!cible || cible.disabled) return;
+  const boite = cible.getBoundingClientRect();
+  const taille = Math.hypot(boite.width, boite.height) * 2;
+  const onde = el("span", "onde");
+  onde.style.width = onde.style.height = `${taille}px`;
+  onde.style.left = `${e.clientX - boite.left - taille / 2}px`;
+  onde.style.top = `${e.clientY - boite.top - taille / 2}px`;
+  cible.classList.add("a-onde");
+  cible.append(onde);
+  setTimeout(() => onde.remove(), 650);
+}, { passive: true });
+
+// Une petite pluie de confettis quand un concours est publié.
+function confettis() {
+  if (sansMouvement()) return;
+  const couleurs = ["#5b8cff", "#a75cff", "#2fd6a5", "#ffc857", "#ff6b8a"];
+  for (let i = 0; i < 36; i++) {
+    const bout = el("span", "confetti");
+    const angle = (i / 36) * Math.PI * 2;
+    const portee = 90 + Math.random() * 150;
+    bout.style.left = "50%";
+    bout.style.top = "48%";
+    bout.style.background = couleurs[i % couleurs.length];
+    bout.style.setProperty("--dx", `${Math.cos(angle) * portee}px`);
+    bout.style.setProperty("--dy", `${Math.sin(angle) * portee + 70}px`);
+    bout.style.setProperty("--tour", `${Math.round(Math.random() * 720 - 360)}deg`);
+    document.body.append(bout);
+    setTimeout(() => bout.remove(), 950);
+  }
 }
 
 installerTirerPourActualiser();

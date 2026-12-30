@@ -205,7 +205,12 @@ progress { width: 100%; height: 14px; accent-color: var(--accent); }
 }
 .onglet-icone { display: flex; line-height: 1; }
 .onglet-icone svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; transition: transform 0.25s var(--elan); }
-.onglet[aria-selected="true"] { background: var(--accent-fond); color: var(--accent-fort); }
+.onglet[aria-selected="true"] { color: var(--accent-fort); }
+.onglet-curseur { /* la pastille bleue qui glisse d'une rubrique à l'autre */
+  position: absolute; top: 6px; left: 6px; height: 56px; border-radius: 14px; background: var(--accent-fond);
+  width: calc((100% - 12px - (var(--n, 1) - 1) * 2px) / var(--n, 1));
+  transform: translateX(calc(var(--i, 0) * (100% + 2px))); transition: transform 0.35s var(--elan);
+}
 .onglet[aria-selected="true"] .onglet-icone svg { stroke-width: 2; transform: translateY(-1px) scale(1.1); }
 .pastille {
   position: absolute; top: 2px; left: calc(50% + 6px); min-width: 20px; padding: 0 5px; border-radius: 999px;
@@ -394,6 +399,88 @@ body.entree .accueil .carte, body.entree .cartes > .carte { animation-delay: 0.2
 @keyframes bulle-entre { from { opacity: 0; transform: translateY(24px) scale(0.96); } to { opacity: 1; transform: none; } }
 @keyframes bulle-sort { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(16px) scale(0.97); } }
 @keyframes minuteur { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+
+/* ---------- Petites animations : au changement de rubrique, à l'appui, à l'ouverture ---------- */
+.onglet.saute .onglet-icone { animation: rebond 0.45s var(--elan); }
+@keyframes rebond { 0% { transform: translateY(0); } 40% { transform: translateY(-5px) scale(1.12); } 70% { transform: translateY(1px) scale(0.96); } 100% { transform: none; } }
+
+.panneau.entrant.depuis-gauche { animation-name: entre-de-gauche; }
+@keyframes entre-de-gauche { from { opacity: 0; transform: translateX(-16px); } to { opacity: 1; transform: none; } }
+.panneau.entrant .grosse-tuile, .panneau.entrant .faire-ligne, .panneau.entrant .cartes > * { animation: monte 0.4s var(--elan) backwards; }
+.panneau.entrant :is(.grosse-tuile, .faire-ligne, .cartes > *):nth-child(2) { animation-delay: 0.05s; }
+.panneau.entrant :is(.grosse-tuile, .faire-ligne, .cartes > *):nth-child(3) { animation-delay: 0.1s; }
+.panneau.entrant :is(.grosse-tuile, .faire-ligne, .cartes > *):nth-child(n + 4) { animation-delay: 0.15s; }
+body.entree .faire-ligne { animation: monte 0.45s var(--elan) 0.35s backwards; }
+
+.gt-icone { display: inline-block; align-self: flex-start; transition: transform 0.25s var(--elan); }
+button.grosse-tuile:active .gt-icone { transform: rotate(-12deg) scale(1.25); }
+body.entree .gt-icone, .panneau.entrant .gt-icone { animation: surgit 0.5s var(--elan) 0.3s backwards; }
+body.entree .pastille { animation: surgit 0.45s var(--elan) 0.6s backwards; }
+@keyframes surgit { 0% { opacity: 0; transform: scale(0.3) rotate(-20deg); } 70% { opacity: 1; transform: scale(1.18) rotate(4deg); } 100% { opacity: 1; transform: none; } }
+
+.hero { position: relative; overflow: hidden; }
+body.entree .hero::after, .panneau.entrant .hero::after { /* un reflet qui passe une fois */
+  content: ""; position: absolute; inset: 0; pointer-events: none; transform: translateX(-100%);
+  background: linear-gradient(105deg, transparent 35%, rgb(255 255 255 / 13%) 50%, transparent 65%); animation: passe 1.1s ease-out 0.25s;
+}
+@keyframes passe { to { transform: translateX(100%); } }
+
+body.entree progress, .panneau.entrant progress { transform-origin: left; animation: pousse 0.8s var(--elan) 0.25s backwards; }
+@keyframes pousse { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+body.entree .courbe, .panneau.entrant .courbe { animation: trace 0.9s ease-out 0.2s backwards; }
+@keyframes trace { from { clip-path: inset(-10px 100% -10px -10px); } to { clip-path: inset(-10px -10px -10px -10px); } }
+
+details.deplie[open] > :not(summary) { animation: monte 0.32s var(--elan) backwards; }
+summary { transition: color 0.2s, transform 0.14s var(--elan); }
+summary:active { transform: scale(0.98); }
+.actualiser.tourne { animation: tour 0.7s var(--elan); }
+@keyframes tour { to { rotate: 360deg; } }
+
+/* ce qui demande l'attention respire doucement */
+.faire-point-erreur, .pastille-ok { animation: respire 1.8s ease-in-out infinite; }
+@keyframes respire { 50% { transform: scale(1.35); opacity: 0.65; } }
+
+/* ---------- Le décor : des lueurs de couleur qui dérivent lentement derrière les cartes ---------- */
+body::before {
+  content: ""; position: fixed; inset: -25%; z-index: -1; pointer-events: none;
+  background:
+    radial-gradient(38% 30% at 20% 22%, rgb(79 125 255 / 20%), transparent 70%),
+    radial-gradient(34% 28% at 82% 38%, rgb(167 92 255 / 16%), transparent 70%),
+    radial-gradient(40% 30% at 45% 82%, rgb(24 190 160 / 13%), transparent 70%);
+  animation: derive 18s ease-in-out infinite alternate;
+}
+@keyframes derive { 0% { transform: translate3d(-4%, -2%, 0) rotate(0deg) scale(1); } 50% { transform: translate3d(5%, 3%, 0) rotate(8deg) scale(1.12); } 100% { transform: translate3d(-2%, 6%, 0) rotate(-6deg) scale(1.04); } }
+
+.entete h1 { display: inline-block; background: linear-gradient(100deg, #fff 30%, #8fb1ff 45%, #c59bff 55%, #fff 70%); background-size: 250% 100%;
+  -webkit-background-clip: text; background-clip: text; color: transparent; animation: lustre 6s linear infinite; }
+@keyframes lustre { from { background-position: 100% 0; } to { background-position: -150% 0; } }
+
+.hero { background-size: 180% 180% !important; animation: souffle 9s ease-in-out infinite alternate; }
+body.entree .hero { animation: bascule 0.7s var(--elan) backwards, souffle 9s ease-in-out 0.7s infinite alternate; }
+@keyframes souffle { from { background-position: 0% 0%; } to { background-position: 100% 100%; } }
+
+/* les tuiles arrivent en basculant, leur emoji flotte, et elles s'inclinent sous le doigt */
+body.entree .grosse-tuile, .panneau.entrant .grosse-tuile { animation-name: bascule; animation-duration: 0.65s; }
+@keyframes bascule { from { opacity: 0; transform: perspective(700px) rotateX(-38deg) translateY(26px) scale(0.92); } to { opacity: 1; transform: none; } }
+button.grosse-tuile:active { transform: perspective(600px) rotateX(9deg) scale(0.95); }
+.grosse-tuile .gt-icone { animation: flotte 3.6s ease-in-out infinite; }
+body.entree .grosse-tuile .gt-icone { animation: surgit 0.5s var(--elan) 0.3s backwards, flotte 3.6s ease-in-out 0.8s infinite; }
+.grosse-tuile:nth-child(2) .gt-icone { animation-delay: -0.9s; }
+.grosse-tuile:nth-child(3) .gt-icone { animation-delay: -1.8s; }
+.grosse-tuile:nth-child(4) .gt-icone { animation-delay: -2.7s; }
+@keyframes flotte { 50% { translate: 0 -4px; rotate: 6deg; } }
+
+.onglet-curseur { box-shadow: 0 0 18px rgb(96 140 255 / 45%); }
+.onglet[aria-selected="true"] .onglet-icone svg { filter: drop-shadow(0 0 6px rgb(130 170 255 / 80%)); }
+
+/* l'onde qui part du doigt */
+.a-onde { position: relative; overflow: hidden; }
+.onde { position: absolute; border-radius: 50%; pointer-events: none; background: rgb(255 255 255 / 24%); transform: scale(0); animation: onde 0.6s ease-out forwards; }
+@keyframes onde { to { transform: scale(1); opacity: 0; } }
+
+/* les confettis d'un concours publié */
+.confetti { position: fixed; z-index: 60; width: 8px; height: 12px; border-radius: 2px; pointer-events: none; animation: confetti 0.9s cubic-bezier(0.15, 0.6, 0.45, 1) forwards; }
+@keyframes confetti { 70% { opacity: 1; } 100% { opacity: 0; transform: translate(var(--dx), var(--dy)) rotate(var(--tour)) scale(0.6); } }
 
 /* Si le téléphone demande « réduire les animations », on coupe tout mouvement. */
 @media (prefers-reduced-motion: reduce) {
