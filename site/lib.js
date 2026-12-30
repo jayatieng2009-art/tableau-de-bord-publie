@@ -446,16 +446,83 @@ const NOM_COURT = {
   "falling-pickaxe": "Falling Pickaxe", "marble-conquest": "Marble", stayglow: "StayGlow",
 };
 
+// Les projets (« concours », « boutique ») dont toutes les vidéos d'aujourd'hui partent toutes seules (vidIQ), d'après l'agenda.
+export function projetsPublicationAuto(projets) {
+  const auto = new Set();
+  for (const p of Array.isArray(projets) ? projets : []) {
+    if (!p || typeof p !== "object" || p.adaptateur !== "agenda-videos" || p.statut !== "ok") continue;
+    const liste = objetSur(p.details).auto_aujourdhui;
+    for (const nom of Array.isArray(liste) ? liste : []) if (typeof nom === "string" && Object.hasOwn(ORDRE_DES_PROJETS, nom)) auto.add(nom);
+  }
+  return auto;
+}
+
+// 1 h 30 après son départ, une vidéo de vidIQ devrait se voir sur le compte public TikTok.
+const MARGE_DEPART_VIDIQ = 90 * 60 * 1000;
+
+// Ce que le compte public TikTok dit des vidéos que vidIQ publie aujourd'hui (jour de Paris). Le relevé TikTok donne, par compte,
+// publiees_jour (vidéos parues aujourd'hui) et lu_a (l'heure où le compte a été lu) : seuls les départs passés depuis 1 h 30 à
+// cette heure-là comptent, si bien qu'un relevé ancien (PC éteint, lecture en panne) ne fait jamais crier au loup.
+// { manques: {compte: nombre de vidéos pas vues}, aVerifier: ids des vidéos de ces comptes (on ne sait pas laquelle manque),
+// confirmees: ids des vidéos d'un compte où tout est paru }. Une vidéo supprimée le même jour peut faire signaler « à vérifier ».
+export function suiviVidiq(projets, maintenant) {
+  const suivi = { manques: new Map(), aVerifier: new Set(), confirmees: new Set() };
+  if (!Array.isArray(projets) || !(maintenant instanceof Date) || Number.isNaN(maintenant.getTime())) return suivi;
+  const aujourdhui = jourParis(maintenant);
+  const auto = videosDeLAgenda(projets)
+    .map((v) => ({ v, t: v.auto === null ? null : instantIso(v.auto) }))
+    .filter(({ v, t }) => t !== null && v.compte !== null && jourParis(new Date(t)) === aujourdhui);
+  for (const p of projets) {
+    if (!p || typeof p !== "object" || p.adaptateur !== "tiktok") continue;
+    for (const c of listeSure(objetSur(p.details).comptes)) {
+      const lu = typeof c.lu_a === "string" ? instantIso(c.lu_a) : null;
+      if (lu === null || !Number.isInteger(c.publiees_jour) || c.publiees_jour < 0 || jourParis(new Date(lu)) !== aujourdhui) continue;
+      const dues = auto.filter(({ v, t }) => v.compte === c.compte && t + MARGE_DEPART_VIDIQ <= lu).map(({ v }) => v.id);
+      if (dues.length === 0) continue;
+      if (c.publiees_jour < dues.length) {
+        suivi.manques.set(c.compte, dues.length - c.publiees_jour);
+        for (const id of dues) suivi.aVerifier.add(id);
+      } else for (const id of dues) suivi.confirmees.add(id);
+    }
+  }
+  return suivi;
+}
+
+export const departsManques = (projets, maintenant) => suiviVidiq(projets, maintenant).manques;
+export const videosAVerifier = (projets, maintenant) => suiviVidiq(projets, maintenant).aVerifier;
+
+// « @compte : N vidéo(s) vidIQ à vérifier. » (sans « @compte : » pour le bloc TikTok, qui dit déjà le compte).
+const texteVidiqAVerifier = (n) => `${n} vidéo${n > 1 ? "s" : ""} vidIQ à vérifier`;
+
+// Vrai pour le rappel TikTok « vidéos à publier aujourd'hui » d'un projet que vidIQ publie tout seul : il n'y a rien à publier à la
+// main (s'il manque une vidéo, une ligne « vidIQ à vérifier » le dit à la place : le rappel brut compterait aussi celles à venir).
+const rappelPublieParVidiq = (a, auto) => a.sujet === "videos_du_jour" && auto.has(a.projet);
+
+const dateOuMaintenant = (d) => (d instanceof Date && !Number.isNaN(d.getTime()) ? d : new Date());
+
 // Les tâches de tous les projets, avec le nom court du projet à part ; pas encore triées.
-function tachesAvecSource(projets) {
+function tachesAvecSource(projets, maintenant) {
   if (!Array.isArray(projets)) return [];
   const taches = [];
+  const auto = projetsPublicationAuto(projets);
+  const manques = departsManques(projets, dateOuMaintenant(maintenant));
   for (const p of projets) {
     if (!p || typeof p !== "object") continue;
     const nom = Object.hasOwn(NOM_COURT, p.adaptateur) ? NOM_COURT[p.adaptateur] : typeof p.nom === "string" ? p.nom : "Projet";
     const d = objetSur(p.details);
     for (const a of listeSure(d.a_faire)) {
+      if (rappelPublieParVidiq(a, auto)) continue;
       taches.push({ nom, niveau: a.niveau, texte: typeof a.texte === "string" ? a.texte : "", onglet: PROJETS_DES_BLOCS.includes(a.projet) ? a.projet : null });
+    }
+    // l'agenda n'a pas de carte : c'est ici que se dit un registre de vidIQ abîmé (sinon on republierait à la main en double)
+    if (p.adaptateur === "agenda-videos" && noteRegistreVidiq(d)) {
+      taches.push({ nom: "Vidéos", niveau: "avertissement", texte: "Registre vidIQ illisible : vérifie avant de publier.", onglet: "concours" });
+    }
+    if (p.adaptateur === "tiktok") {
+      for (const c of listeSure(d.comptes)) {
+        const n = manques.get(c.compte);
+        if (n > 0) taches.push({ nom, niveau: "action", texte: `@${c.compte} : ${texteVidiqAVerifier(n)}.`, onglet: PROJETS_DES_BLOCS.includes(c.projet) ? c.projet : null });
+      }
     }
     if (p.adaptateur === "gumroad" && Object.hasOwn(TEXTES_GUMROAD, d.etat)) {
       const [niveau, texte] = TEXTES_GUMROAD[d.etat];
@@ -466,8 +533,8 @@ function tachesAvecSource(projets) {
 }
 
 // Tout ce qu'il reste à faire ou à surveiller, de tous les projets, du plus grave au moins grave.
-export function tachesDuTableau(projets) {
-  return trierAlertes(tachesAvecSource(projets).map((t) => ({ niveau: t.niveau, texte: `${t.nom} : ${t.texte}` })));
+export function tachesDuTableau(projets, maintenant) {
+  return trierAlertes(tachesAvecSource(projets, maintenant).map((t) => ({ niveau: t.niveau, texte: `${t.nom} : ${t.texte}` })));
 }
 
 // Un texte trop long coupé à `max` caractères (emoji entiers) avec « … », sans espace devant ; chaîne vide si ce n'est pas du texte.
@@ -516,8 +583,8 @@ const TACHE_COURTE_MAX = 80;
 
 // Les tâches à faire ou à surveiller, une ligne par thème (nombre + la plus grave) : l'accueil n'affiche pas vingt phrases.
 // `cible` est l'onglet qui détaille le thème (null pour un projet inconnu). Les simples rappels sont laissés aux onglets.
-export function groupesDeTaches(projets) {
-  const triees = tachesAvecSource(projets)
+export function groupesDeTaches(projets, maintenant) {
+  const triees = tachesAvecSource(projets, maintenant)
     .filter((t) => typeof t.texte === "string" && t.texte.trim() && !estRappelDeDecision(t.texte))
     .map((t) => ({ nom: t.nom, niveau: Object.hasOwn(RANG_ALERTE, t.niveau) ? t.niveau : "info", texte: t.texte.trim(), onglet: t.onglet }))
     .filter((t) => t.niveau !== "info")
@@ -542,74 +609,43 @@ export function groupesDeTaches(projets) {
   return [...groupes.values()].map(({ nom, nb, niveau, texte, cible }) => ({ nom, nb, niveau, texte, cible }));
 }
 
-// Les gros chiffres de l'accueil : concours à décider, abonnés de tous les réseaux, revenu, direct. Une tuile seulement si la donnée existe.
-export function tuilesAccueil(projets, revenus) {
+// Les gros chiffres de l'accueil : une tuile par projet, à son nom. Une tuile seulement si la donnée existe.
+export function tuilesAccueil(projets) {
   const liste = Array.isArray(projets) ? projets.filter((p) => p && typeof p === "object") : [];
-  const details = (adaptateur) => liste.filter((p) => p.adaptateur === adaptateur).map((p) => objetSur(p.details));
+  const details = (adaptateur) => liste.filter((p) => p.adaptateur === adaptateur).map((p) => objetSur(p.details))[0];
+  const positif = (n) => estNombre(n) && n >= 0;
   const tuiles = [];
 
-  const bot = details("bot-concours")[0];
-  if (bot) {
-    const c = objetSur(bot.compteurs);
-    if (estNombre(c.cartes) && estNombre(c.acceptees)) {
-      tuiles.push({
-        id: "concours", ton: "accent", valeur: formaterNombre(Math.max(0, c.cartes - c.acceptees)), libelle: "à décider",
-        detail: estNombre(c.publies_7j) ? `${formaterNombre(c.publies_7j)} publié${c.publies_7j > 1 ? "s" : ""} en 7 j` : "", cible: "concours",
-      });
+  const c = objetSur(details("bot-concours")?.compteurs);
+  if (estNombre(c.cartes) && estNombre(c.acceptees)) {
+    tuiles.push({ id: "concours", ton: "accent", valeur: formaterNombre(Math.max(0, c.cartes - c.acceptees)), libelle: "Concours", detail: "à décider", cible: "concours" });
+  }
+
+  const fp = details("falling-pickaxe");
+  if (fp) {
+    const live = etatLiveFp(fp);
+    const vues = objetSur(fp.shorts_jour).moyenne_7j;
+    const ton = live.etat === "direct" ? "danger" : live.etat === "absent-youtube" ? "warning" : "neutre";
+    if (positif(vues)) {
+      tuiles.push({ id: "falling-pickaxe", ton, valeur: nombreCourt(vues), libelle: "Falling Pickaxe", detail: ["vues/j", live.court].filter(Boolean).join(" · "), cible: "live" });
+    } else if (live.etat) {
+      tuiles.push({ id: "falling-pickaxe", ton, valeur: live.court, libelle: "Falling Pickaxe", detail: "", cible: "live" });
     }
   }
 
-  const reseaux = [];
-  const abonnesTiktok = details("tiktok").flatMap((d) => listeSure(d.comptes)).map((c) => c.abonnes).filter(estNombre);
-  if (abonnesTiktok.length > 0) reseaux.push(["TikTok", abonnesTiktok.reduce((a, b) => a + b, 0)]);
-  const abonnesTelegram = details("bot-concours").map((d) => objetSur(d.canal).abonnes).find(estNombre);
-  if (estNombre(abonnesTelegram)) reseaux.push(["Telegram", abonnesTelegram]);
-  const abonnesYoutube = details("falling-pickaxe").map((d) => objetSur(d.chaine).abonnes).find(estNombre);
-  if (estNombre(abonnesYoutube)) reseaux.push(["YouTube", abonnesYoutube]);
-  if (reseaux.length > 0) {
+  const marble = objetSur(details("marble-conquest")?.vues).par_jour_7j;
+  if (positif(marble)) tuiles.push({ id: "marble", ton: "neutre", valeur: nombreCourt(marble), libelle: "Marble", detail: "vues/j", cible: "live" });
+
+  const sg = details("stayglow");
+  const mails = objetSur(sg?.mails).total;
+  if (entierPositif(mails)) {
+    const oui = objetSur(sg.reponses).oui;
     tuiles.push({
-      // Le total seul : Telegram est juste dessous (objectif), TikTok et YouTube dans leurs onglets.
-      id: "abonnes", ton: "success", valeur: formaterNombre(reseaux.reduce((somme, [, n]) => somme + n, 0)), libelle: "abonnés",
-      detail: "", cible: "concours",
+      id: "stayglow", ton: entierPositif(oui) && oui > 0 ? "success" : "neutre", valeur: formaterNombre(mails), libelle: "StayGlow",
+      detail: entierPositif(oui) ? `mails · ${formaterNombre(oui)} oui` : "mails", cible: "autres",
     });
   }
-
-  const saisi = objetSur(revenus).total_cents;
-  const saisiPositif = Number.isInteger(saisi) && saisi > 0 ? saisi : null;
-  const gumroad = details("gumroad")[0];
-  if (gumroad) {
-    if (gumroad.etat === "ok") {
-      const ventes = estNombre(gumroad.total_ventes) ? `${formaterNombre(gumroad.total_ventes)} vente${gumroad.total_ventes > 1 ? "s" : ""}` : null;
-      tuiles.push({
-        id: "revenu", ton: "warning", valeur: formaterMontant(gumroad.total_usd_cents, "$"), libelle: "revenu",
-        detail: [ventes, saisiPositif ? `+ ${formaterMontant(saisiPositif, "€")} à la main` : null].filter(Boolean).join(" · "), cible: "boutique",
-      });
-    } else {
-      const raison = gumroad.etat === "a-configurer" || gumroad.etat === "jeton-invalide" ? "jeton à poser" : gumroad.etat === "refuse" ? "jeton refusé" : "ventes indisponibles";
-      tuiles.push({ id: "revenu", ton: "warning", valeur: "?", libelle: "revenu", detail: raison, cible: "boutique" });
-    }
-  } else if (saisiPositif) {
-    tuiles.push({ id: "revenu", ton: "warning", valeur: formaterMontant(saisiPositif, "€"), libelle: "revenu (à la main)", detail: "", cible: "boutique" });
-  }
-
-  // La tuile YouTube : les vues par jour des deux chaînes (Shorts de Falling Pickaxe + Marble, moyenne sur 7 jours) et l'état du live.
-  const direct = details("falling-pickaxe")[0];
-  const live = direct ? etatLiveFp(direct) : null;
-  const vues = [
-    details("falling-pickaxe").map((d) => objetSur(d.shorts_jour).moyenne_7j).find((n) => estNombre(n) && n >= 0),
-    details("marble-conquest").map((d) => objetSur(d.vues).par_jour_7j).find((n) => estNombre(n) && n >= 0),
-  ].filter(estNombre);
-  const ton = live && live.etat === "direct" ? "danger" : live && live.etat === "absent-youtube" ? "warning" : "neutre";
-  if (vues.length > 0) {
-    tuiles.push({
-      id: "live", ton, valeur: nombreCourt(vues.reduce((a, b) => a + b, 0)), libelle: "vues/j YouTube",
-      detail: live && live.etat ? live.court : "", cible: "live",
-    });
-  } else if (live && live.etat) {
-    const abonnes = objetSur(direct.chaine).abonnes;
-    tuiles.push({ id: "live", ton, valeur: live.court, libelle: "YouTube", detail: estNombre(abonnes) ? `${formaterNombre(abonnes)} abonnés` : "", cible: "live" });
-  }
-  return tuiles.slice(0, 4);
+  return tuiles;
 }
 
 // Liens venus de l'API Gumroad et des exports TikTok : seulement leurs propres domaines, en https, sans identifiants ni port.
@@ -632,15 +668,29 @@ export const lienTiktok = (url) => lienDuDomaine(url, (h) => h === "tiktok.com" 
 export const ONGLETS = [
   { id: "resume", titre: "Accueil" },
   { id: "concours", titre: "Concours" },
-  { id: "boutique", titre: "Boutique" },
-  { id: "publier", titre: "Publier" },
   { id: "live", titre: "YouTube" }, // les deux chaînes : Falling Pickaxe (live et Shorts) et Marble Conquest
   { id: "autres", titre: "Projets" },
 ];
 const ONGLET_DE = {
-  "bot-concours": "concours", "produits-numeriques": "boutique", gumroad: "boutique", tiktok: "concours",
-  "falling-pickaxe": "live", "marble-conquest": "live", stayglow: "autres", "agenda-videos": "publier",
+  "bot-concours": "concours", tiktok: "concours", "falling-pickaxe": "live", "marble-conquest": "live", stayglow: "autres",
 };
+// La boutique est en pause (ses projets, son compte TikTok, ses rappels) et l'agenda des vidéos n'a pas de carte : vidIQ publie seul.
+// Le PC continue de les relever ; pour les revoir, il suffit de revenir sur ce réglage.
+const ADAPTATEURS_EN_PAUSE = new Set(["produits-numeriques", "gumroad"]);
+const SANS_CARTE = new Set(["agenda-videos"]);
+
+export function sansBoutique(projets) {
+  const garde = (x) => x && typeof x === "object" && x.projet !== "boutique";
+  return (Array.isArray(projets) ? projets : [])
+    .filter((p) => p && typeof p === "object" && !ADAPTATEURS_EN_PAUSE.has(p.adaptateur))
+    .map((p) => {
+      const d = p.details;
+      if (!d || typeof d !== "object") return p;
+      const details = { ...d };
+      for (const cle of ["comptes", "a_faire"]) if (Array.isArray(d[cle])) details[cle] = d[cle].filter(garde);
+      return { ...p, details };
+    });
+}
 // L'ordre des cartes dans un onglet : Falling Pickaxe avant Marble, StayGlow en tête des projets ; les autres gardent l'ordre du manifeste.
 const RANG_DANS_ONGLET = { "falling-pickaxe": 0, "marble-conquest": 1, stayglow: 0 };
 const rangDansOnglet = (p) => (Object.hasOwn(RANG_DANS_ONGLET, p.adaptateur) ? RANG_DANS_ONGLET[p.adaptateur] : 9);
@@ -650,7 +700,7 @@ const rangDansOnglet = (p) => (Object.hasOwn(RANG_DANS_ONGLET, p.adaptateur) ? R
 export function rangerEnOnglets(projets, extras = []) {
   const par = new Map(ONGLETS.map((o) => [o.id, []]));
   for (const p of Array.isArray(projets) ? projets : []) {
-    if (!p || typeof p !== "object") continue;
+    if (!p || typeof p !== "object" || SANS_CARTE.has(p.adaptateur) || ADAPTATEURS_EN_PAUSE.has(p.adaptateur)) continue;
     par.get(Object.hasOwn(ONGLET_DE, p.adaptateur) ? ONGLET_DE[p.adaptateur] : "autres").push(p);
   }
   const voulus = new Set(Array.isArray(extras) ? extras : []);
@@ -660,11 +710,11 @@ export function rangerEnOnglets(projets, extras = []) {
 }
 
 // Une petite pastille sur l'onglet quand quelque chose demande l'attention ; null sinon. Ne plante jamais.
-export function pastilleOnglet(id, projets) {
+export function pastilleOnglet(id, projets, maintenant) {
   const liste = Array.isArray(projets) ? projets.filter((p) => p && typeof p === "object") : [];
   const de = (adaptateur) => liste.filter((p) => p.adaptateur === adaptateur).map((p) => objetSur(p.details));
   if (id === "resume") {
-    const n = tachesDuTableau(liste).filter((t) => t.niveau !== "info").length;
+    const n = tachesDuTableau(liste, maintenant).filter((t) => t.niveau !== "info").length;
     return n > 0 ? { texte: String(n), niveau: "attention" } : null;
   }
   if (id === "concours") {
@@ -1450,11 +1500,16 @@ const avecMajuscule = (texte) => (texte === "" ? texte : texte[0].toUpperCase() 
 
 // Ce qu'il y a à faire pour un compte, sans répéter « @compte : » (le bloc dit déjà de quel compte il parle), le plus grave d'abord.
 // « 2 vidéos à publier aujourd'hui. » (collecteurs/tiktok.py) devient « 2 vidéos aujourd'hui ».
-export function rappelsDuCompte(aFaire, compte) {
+// `projetsAuto` (projetsPublicationAuto) : ce rappel disparaît pour un projet dont vidIQ publie tout seul les vidéos du jour ;
+// `manques` (departsManques) : s'il manque des vidéos de vidIQ sur le compte, une ligne « N vidéo(s) vidIQ à vérifier » en tête.
+export function rappelsDuCompte(aFaire, compte, projetsAuto, manques) {
   const prefixe = `@${compte} : `;
   const court = (t) => t.replace(/^(\d+ vidéos?) à publier aujourd'hui\.?$/, "$1 aujourd'hui");
-  return rappelsTries(listeSure(aFaire).filter((a) => a.compte === compte))
-    .map(({ niveau, texte }) => ({ niveau, texte: avecMajuscule(court(texte.startsWith(prefixe) ? texte.slice(prefixe.length) : texte)) }));
+  const auto = projetsAuto instanceof Set ? projetsAuto : new Set();
+  const n = manques instanceof Map ? manques.get(compte) : undefined;
+  const vidiq = Number.isInteger(n) && n > 0 ? [{ niveau: "action", texte: texteVidiqAVerifier(n) }] : [];
+  return [...vidiq, ...rappelsTries(listeSure(aFaire).filter((a) => a.compte === compte && !rappelPublieParVidiq(a, auto)))
+    .map(({ niveau, texte }) => ({ niveau, texte: avecMajuscule(court(texte.startsWith(prefixe) ? texte.slice(prefixe.length) : texte)) }))];
 }
 
 // Les rappels TikTok qui ne parlent d'aucun compte en particulier (exporter les analyses…).
@@ -1532,8 +1587,56 @@ export function videoAgenda(v) {
     id: o.id, projet: o.projet, compte: typeof o.compte === "string" && o.compte ? o.compte : null, jour: o.jour, heure: o.heure,
     format: texteOuRien(o.format), titre: texteOuRien(o.titre), legende: legende && legende.length <= LEGENDE_AGENDA_MAX ? legende : null,
     hashtags, commentaire: texteOuRien(o.commentaire), divulgation: typeof o.divulgation === "boolean" ? o.divulgation : null, fichier: o.fichier === true,
-    github: githubDeLaVideo(o.github),
+    github: githubDeLaVideo(o.github), auto: departVidiq(o.auto),
   };
+}
+
+// L'heure où vidIQ publie la vidéo tout seul (« 2026-12-30T18:00:00Z », comme le relevé l'écrit) ; null sinon.
+const DEPART_VIDIQ = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
+function departVidiq(v) {
+  return typeof v === "string" && DEPART_VIDIQ.test(v) && instantIso(v) !== null ? v : null;
+}
+
+// Une vidéo que vidIQ publie toute seule : { etat: "programmee", texte: "🕒 Auto" } avant l'heure (avec le jour et l'heure de départ si
+// c'est un rattrapage, hors de son créneau) ; après, selon `verdict` (suiviVidiq) : « ✅ Publiée » ("confirmee" : vue sur le compte),
+// « ⚠️ Vérifier » ("a-verifier" : il en manque sur le compte), sinon « 📤 Envoyée » (pas encore vérifiée) ; null pour une vidéo à la main.
+export function etatPublicationAuto(video, maintenant, verdict) {
+  const v = objetSur(video);
+  const depart = departVidiq(v.auto);
+  const t = depart === null ? null : instantIso(depart);
+  const n = maintenant instanceof Date ? maintenant.getTime() : NaN;
+  if (t === null || Number.isNaN(n)) return null;
+  if (t <= n) {
+    if (verdict === "confirmee") return { etat: "publiee", texte: "✅ Publiée" };
+    return verdict === "a-verifier" ? { etat: "a-verifier", texte: "⚠️ Vérifier" } : { etat: "envoyee", texte: "📤 Envoyée" };
+  }
+  const [h, min] = FORMAT_HEURE_PARIS.format(new Date(t)).split(":");
+  const auCreneau = jourParis(new Date(t)) === v.jour && `${h}h${min}` === v.heure;
+  return { etat: "programmee", texte: auCreneau ? "🕒 Auto" : `🕒 Auto · ${momentCourt(depart)}` };
+}
+
+// Le bouton « TikTok Studio » ne sert que s'il reste une vidéo à publier à la main (ou une vidéo de vidIQ à vérifier : `aVerifier`).
+export function agendaAvecActions(videos, aVerifier) {
+  const verifier = aVerifier instanceof Set ? aVerifier : new Set();
+  return Array.isArray(videos) && videos.some((v) => v && typeof v === "object" && (!v.auto || verifier.has(v.id)));
+}
+
+// « ⚠️ Registre vidIQ illisible » : la page ne sait plus ce que vidIQ publie et repasse à la main ; null sinon.
+export function noteRegistreVidiq(details) {
+  return objetSur(details).registre_vidiq === "illisible" ? "⚠️ Registre vidIQ illisible" : null;
+}
+
+// « 🤖 Concours : publié tout seul par vidIQ » quand des vidéos de l'agenda partent toutes seules ; null sinon.
+export function noteAutoAgenda(videos) {
+  const noms = { concours: "Concours", boutique: "Boutique" };
+  const projets = Object.keys(noms).filter((p) => Array.isArray(videos) && videos.some((v) => v && v.projet === p && v.auto));
+  return projets.length > 0 ? `🤖 ${projets.map((p) => noms[p]).join(", ")} : publié tout seul par vidIQ` : null;
+}
+
+// La fin du titre d'un jour : « 2 à faire », « tout est fait ✓ », ou « auto ✓ » quand aucune vidéo du jour n'est à publier à la main.
+export function resumeDuJourAgenda(aFaire, manuelles) {
+  if (Number.isInteger(aFaire) && aFaire > 0) return `${aFaire} à faire`;
+  return Number.isInteger(manuelles) && manuelles > 0 ? "tout est fait ✓" : "auto ✓";
 }
 
 // Toutes les vidéos de l'agenda (projets « agenda-videos » relevés sans erreur), vérifiées.
@@ -1590,10 +1693,13 @@ export function basculerFait(ids, id) {
   return liste.includes(id) ? liste.filter((x) => x !== id) : [...liste, id];
 }
 
-// La pastille de l'onglet « Publier » : les vidéos d'aujourd'hui pas encore faites.
-export function pastillePublier(videos, aujourdhui, faits) {
+// La pastille de l'onglet « Publier » : les vidéos d'aujourd'hui pas encore faites. Celles que vidIQ publie tout seul ne comptent pas,
+// sauf celles à vérifier (`aVerifier`, voir videosAVerifier).
+export function pastillePublier(videos, aujourdhui, faits, aVerifier) {
   const fait = new Set(Array.isArray(faits) ? faits : []);
-  const n = (Array.isArray(videos) ? videos : []).filter((v) => v && v.jour === aujourdhui && !fait.has(v.id)).length;
+  const verifier = aVerifier instanceof Set ? aVerifier : new Set();
+  const n = (Array.isArray(videos) ? videos : [])
+    .filter((v) => v && v.jour === aujourdhui && !fait.has(v.id) && (!v.auto || verifier.has(v.id))).length;
   return n > 0 ? { texte: String(n), niveau: "attention" } : null;
 }
 

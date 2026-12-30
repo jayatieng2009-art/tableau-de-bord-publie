@@ -434,6 +434,14 @@ body.entree .accueil .carte, body.entree .cartes > .carte { animation-delay: 0.2
 .agenda-faite { opacity: 0.5; }
 .agenda-faite .agenda-boutons { display: none; }
 .agenda-raccourci { margin: 2px 0 8px; }
+/* une vidéo que vidIQ publie toute seule : une ligne calme, sans boutons */
+.agenda-note-auto { margin: 10px 0 2px; font-size: 0.875rem; }
+.agenda-etat-auto { margin-left: auto; display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 0.8125rem; font-weight: 700;
+  background: var(--neutre-fond); color: var(--neutre-texte); }
+.agenda-auto-publiee .agenda-etat-auto { background: var(--ok-fond); color: var(--ok-texte); }
+/* le bouton « Fait » reste à droite, et tout tient sur une ligne de téléphone même coché (« ✓ Fait ») */
+.agenda-etat-a-verifier { margin-left: 0; padding: 2px 8px; font-size: 0.75rem; background: var(--alerte-fond); color: var(--alerte-texte); }
+.agenda-auto .agenda-titre { margin-bottom: 0; color: var(--discret); }
 @media (min-width: 700px) { .agenda-boutons { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 
 /* ---------- Lecteur de vidéos (onglet Publier) ---------- */

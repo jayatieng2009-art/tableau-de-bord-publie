@@ -15,6 +15,8 @@ import {
   fileEnvoiValide, ajouterDecision, retirerDecision, prochainEnvoi, toucheDeTri,
   comptesTiktokDeLOnglet, rappelsDuCompte, rappelsGenerauxTiktok, videosDuCompte, groupesTelegramDe,
   videosDeLAgenda, groupesAgenda, texteHashtags, idsFaitsValides, basculerFait, pastillePublier, messageAgendaVide, modeEnregistrement,
+  etatPublicationAuto, agendaAvecActions, noteAutoAgenda, resumeDuJourAgenda, projetsPublicationAuto, departsManques, sansBoutique, videosAVerifier, suiviVidiq,
+  noteRegistreVidiq,
   adresseVideoGithub, sourceVideo, videosChiffrees, adresseVideoChiffree, nomDeVideo, lignesEtatProjet,
   dateCourte, momentCourt, etatLiveFp, tuilesFallingPickaxe, ligneMonetisation, ligneReserve, sectionsFp, alerteDeCarte,
   tuilesMarble, ligneProchainMarble, sectionsMarble, topShorts, titreVideoCourt,
@@ -1746,9 +1748,9 @@ function blocTiktok(projet, compte, general, maintenant) {
   carte.append(tuiles);
 
   // Les rappels du compte (vidéos à publier) en vue ; le rappel d'export, qui ne parle d'aucun compte, ouvre le volet « Détails ».
-  const rappels = rappelsDuCompte(d.a_faire, nom).slice(0, 2);
+  // rien à publier si vidIQ s'en charge, sauf s'il a manqué un départ sur ce compte
+  const rappels = rappelsDuCompte(d.a_faire, nom, projetsPublicationAuto(projetsAffiches), departsManques(projetsAffiches, new Date())).slice(0, 2);
   for (const r of rappels) carte.append(el("p", `alerte alerte-${r.niveau}`, abreger(r.texte, 45)));
-  if (agendaPresent && rappels.length > 0) carte.append(bouton("📅 Agenda", "bouton-secondaire agenda-raccourci", () => allerVersOnglet("publier")));
 
   const plus = [];
   if (general) for (const r of rappelsGenerauxTiktok(d.a_faire)) plus.push(el("p", `alerte alerte-${r.niveau}`, abreger(r.texte, 45)));
@@ -2249,15 +2251,13 @@ function carteProspection(maintenant) {
 
 // ---------- Accueil : l'essentiel d'un coup d'œil ----------
 
-const ICONES_TUILES = { concours: "🎁", abonnes: "👥", revenu: "💰", live: "▶️" };
+const ICONES_TUILES = { concours: "🎁", "falling-pickaxe": "⛏️", marble: "🔮", stayglow: "✉️" };
 const MAX_A_FAIRE = 3;
 
-// Quatre gros chiffres, ce qu'il faut faire en premier (trois lignes au plus, une par thème), le prochain rendez-vous.
-function blocAccueil(projets, etat, maintenant) {
-  const tuiles = tuilesAccueil(projets, etat);
+// Une tuile par projet, ce qu'il faut faire en premier (trois lignes au plus, une par thème), le prochain rendez-vous.
+function blocAccueil(projets, maintenant) {
+  const tuiles = tuilesAccueil(projets);
   const groupes = groupesDeTaches(projets);
-  const prospection = listeProspection ? tacheProspection(classerProspection(listeProspection.actions, maintenant)) : null;
-  if (prospection) groupes.unshift(prospection);
   const agenda = construireAgenda(projets, maintenant);
   if (tuiles.length === 0 && groupes.length === 0 && agenda.length === 0) return null;
   const section = el("section", "accueil");
@@ -2337,7 +2337,6 @@ function blocAccueil(projets, etat, maintenant) {
 const CLE_FAITS_AGENDA = "tableau.agenda_faits";
 const LIEN_TIKTOK_STUDIO = "https://www.tiktok.com/tiktokstudio/upload";
 const NOMS_DES_PROJETS = { concours: "Concours", boutique: "Boutique" };
-let agendaPresent = false; // rebranché à chaque affichage : les blocs TikTok proposent alors d'ouvrir l'agenda
 let projetsAffiches = []; // rebranché à chaque affichage : les projets du relevé (l'agenda y trouve le groupe Telegram de chaque projet)
 
 function lireFaits() {
@@ -2357,7 +2356,7 @@ function majPastillePublier(videos) {
   const onglet = document.getElementById("onglet-publier");
   if (!onglet) return;
   onglet.querySelector(".pastille")?.remove();
-  const pastille = pastillePublier(videos, jourParis(new Date()), lireFaits());
+  const pastille = pastillePublier(videos, jourParis(new Date()), lireFaits(), videosAVerifier(projetsAffiches, new Date()));
   if (pastille) onglet.append(el("span", `pastille pastille-${pastille.niveau}`, pastille.texte));
 }
 
@@ -2513,10 +2512,27 @@ function telechargerFichier(fichier) {
   setTimeout(() => URL.revokeObjectURL(adresse), 60_000);
 }
 
-function ligneAgenda(v, faits, videos) {
+// Une vidéo que vidIQ publie toute seule : l'heure, le projet et l'état (« 🕒 Auto », « ✅ Publiée »), sans rien à cocher ni à copier.
+function ligneAgendaAuto(v, auto) {
+  const ligne = el("div", `agenda-video agenda-auto agenda-auto-${auto.etat}`);
+  const haut = el("div", "agenda-haut");
+  haut.append(el("span", "agenda-heure", v.heure), el("span", `agenda-compte agenda-compte-${v.projet}`, NOMS_DES_PROJETS[v.projet]),
+    el("span", "agenda-etat-auto", auto.texte));
+  ligne.append(haut);
+  const titre = [v.format, v.titre].filter(Boolean).join(" · ");
+  if (titre) ligne.append(el("p", "agenda-titre", abreger(titre, 45)));
+  return ligne;
+}
+
+// `suivi` (suiviVidiq) : ce que le compte TikTok dit des vidéos de vidIQ ; une vidéo « à vérifier » redevient à publier à la main.
+function ligneAgenda(v, faits, videos, maintenant, suivi) {
+  const verdict = suivi.aVerifier.has(v.id) ? "a-verifier" : suivi.confirmees.has(v.id) ? "confirmee" : null;
+  const auto = etatPublicationAuto(v, maintenant, verdict);
+  if (auto && auto.etat !== "a-verifier") return ligneAgendaAuto(v, auto);
   const ligne = el("div", faits.includes(v.id) ? "agenda-video agenda-faite" : "agenda-video");
   const haut = el("div", "agenda-haut");
   haut.append(el("span", "agenda-heure", v.heure), el("span", `agenda-compte agenda-compte-${v.projet}`, NOMS_DES_PROJETS[v.projet]));
+  if (auto) haut.append(el("span", "agenda-etat-auto agenda-etat-a-verifier", auto.texte));
   if (v.divulgation === true) haut.append(el("span", "agenda-divulgation", "📢 Divulgation"));
   const fait = bouton(faits.includes(v.id) ? "✓ Fait" : "Fait", "bouton-secondaire agenda-fait", () => {
     const ids = basculerFait(lireFaits(), v.id);
@@ -2564,12 +2580,13 @@ function ligneAgenda(v, faits, videos) {
   return ligne;
 }
 
-// « Aujourd'hui · samedi 21/11 · 3 à faire » : recompté à chaque coche, sans redessiner la page.
+// « Aujourd'hui · samedi 21/11 · 3 à faire » : recompté à chaque coche, sans redessiner la page ; « auto ✓ » si tout part tout seul.
 function majTitreDuJour(section) {
   const resume = section.querySelector(":scope > summary");
   if (!resume || !section.dataset.jour) return;
-  const restantes = section.querySelectorAll(".agenda-video:not(.agenda-faite)").length;
-  resume.textContent = `${section.dataset.jour} · ${restantes > 0 ? `${restantes} à faire` : "tout est fait ✓"}`;
+  const restantes = section.querySelectorAll(".agenda-video:not(.agenda-faite):not(.agenda-auto)").length;
+  const manuelles = section.querySelectorAll(".agenda-video:not(.agenda-auto)").length;
+  resume.textContent = `${section.dataset.jour} · ${resumeDuJourAgenda(restantes, manuelles)}`;
 }
 
 function carteAgenda(projet, maintenant) {
@@ -2582,15 +2599,22 @@ function carteAgenda(projet, maintenant) {
   icone.append(iconeSvg("publier"));
   entete.append(icone, el("h3", "", "À publier"), boutonActualiser());
   carte.append(entete);
-  carte.append(groupeDeLiens("fp-acces", lien("⬆️ TikTok Studio", LIEN_TIKTOK_STUDIO, "lien lien-principal")));
 
   const groupes = groupesAgenda(videos, jourParis(maintenant));
+  const aVenir = groupes.flatMap((g) => g.videos);
+  const suivi = suiviVidiq(projetsAffiches, maintenant);
+  // TikTok Studio ne sert que s'il reste une vidéo à publier à la main ; ce que vidIQ publie tout seul est dit sur une ligne
+  if (agendaAvecActions(aVenir, suivi.aVerifier)) carte.append(groupeDeLiens("fp-acces", lien("⬆️ TikTok Studio", LIEN_TIKTOK_STUDIO, "lien lien-principal")));
+  const registre = noteRegistreVidiq(d);
+  if (registre) carte.append(el("p", "alerte alerte-avertissement", registre));
+  const note = noteAutoAgenda(aVenir);
+  if (note) carte.append(el("p", "discret agenda-note-auto", note));
   if (groupes.length === 0) {
     carte.append(el("p", "discret agenda-vide", messageAgendaVide(d)));
     return carte;
   }
   for (const g of groupes) {
-    const section = sectionFp(g.titre, g.relatif !== "plus-tard", ...g.videos.map((v) => ligneAgenda(v, faits, videos)));
+    const section = sectionFp(g.titre, g.relatif !== "plus-tard", ...g.videos.map((v) => ligneAgenda(v, faits, videos, maintenant, suivi)));
     section.dataset.jour = g.titre;
     majTitreDuJour(section);
     carte.append(section);
@@ -2702,7 +2726,7 @@ function barreDOnglets(onglets, panneaux, projets) {
     const icone = el("span", "onglet-icone");
     icone.append(iconeSvg(o.id));
     bouton.append(icone, el("span", "onglet-titre", o.titre));
-    const pastille = o.id === "publier" ? pastillePublier(videosDeLAgenda(projets), jourParis(new Date()), lireFaits()) : pastilleOnglet(o.id, projets);
+    const pastille = pastilleOnglet(o.id, projets);
     if (pastille) bouton.append(el("span", `pastille pastille-${pastille.niveau}`, pastille.texte));
     bouton.addEventListener("click", () => {
       choisir(o.id, false, true);
@@ -2730,8 +2754,7 @@ function afficher(paquet) {
   // Sources fraîches d'abord, les périmées ensuite ; à égalité, ordre alphabétique.
   const rang = (r) => (estPerime(r.releve_a, maintenant, r.seuil_perime_heures) ? 1 : 0);
   const sources = Object.entries(paquet.releves).sort(([a, ra], [b, rb]) => rang(ra) - rang(rb) || a.localeCompare(b));
-  const projets = sources.flatMap(([, r]) => (r && Array.isArray(r.projets) ? r.projets : []));
-  agendaPresent = projets.some((p) => p && p.adaptateur === "agenda-videos" && p.statut === "ok");
+  const projets = sansBoutique(sources.flatMap(([, r]) => (r && Array.isArray(r.projets) ? r.projets : [])));
   projetsAffiches = projets;
   try {
     const gumroad = projets.find((p) => p && p.adaptateur === "gumroad");
@@ -2743,20 +2766,11 @@ function afficher(paquet) {
   }
   let vue = null;
   try {
-    vue = blocAccueil(projets, etatRevenus, maintenant);
+    vue = blocAccueil(projets, maintenant);
   } catch {
     vue = null; // l'accueil est un plus : une donnée inattendue ne doit pas cacher les cartes
   }
-  let revenus = null;
-  if (etatRevenus) {
-    try {
-      revenus = carteRevenus(etatRevenus);
-    } catch {
-      revenus = null;
-    }
-  }
-  const extras = revenus || comptesTiktokDeLOnglet(projets, "boutique").length > 0 ? ["boutique"] : []; // la boutique existe aussi pour son compte TikTok
-  const onglets = rangerEnOnglets(projets, extras).filter((o) => o.id !== "resume" || vue);
+  const onglets = rangerEnOnglets(projets).filter((o) => o.id !== "resume" || vue);
   const panneaux = new Map();
   let generalPorte = false; // le premier bloc TikTok de la page porte aussi ce qui ne parle d'aucun compte
   const blocsTiktok = (onglet) => {
@@ -2783,33 +2797,7 @@ function afficher(paquet) {
     panneau.setAttribute("aria-labelledby", `onglet-${o.id}`);
     if (o.id === "resume") panneau.append(vue);
     const cartes = el("div", "cartes");
-    if (o.id === "boutique") {
-      // Produits, boutique Gumroad et revenus ne font qu'une carte ; un projet de cet onglet en erreur garde sa carte d'erreur.
-      const produits = o.projets.find((p) => p.adaptateur === "produits-numeriques" && p.statut === "ok") ?? null;
-      const gumroad = o.projets.find((p) => p.adaptateur === "gumroad" && p.statut === "ok") ?? null;
-      if (produits || gumroad || revenus) {
-        try {
-          cartes.append(carteBoutique(produits, gumroad, etatRevenus, revenus, maintenant, groupesTelegramDe(projets, "boutique")));
-        } catch {
-          const erreur = el("article", "carte carte-large");
-          erreur.append(el("h3", "", "Boutique"), el("p", "alerte alerte-erreur", "Données illisibles pour la boutique."));
-          cartes.append(erreur);
-        }
-      }
-      cartes.append(...blocsTiktok("boutique"));
-      let prospection = null;
-      try {
-        prospection = carteProspection(maintenant);
-      } catch {
-        prospection = null; // la liste est un plus : une donnée inattendue ne doit pas cacher la boutique
-      }
-      if (prospection) {
-        const urgent = listeProspection && classerProspection(listeProspection.actions, maintenant).aFaire.length > 0;
-        if (urgent) cartes.prepend(prospection);
-        else cartes.append(prospection);
-      }
-      for (const projet of o.projets) if (projet !== produits && projet !== gumroad) cartes.append(carteDuProjet(projet, maintenant));
-    } else if (o.id === "autres") {
+    if (o.id === "autres") {
       // StayGlow en tête ; les autres projets (dossiers, dépôts git, états de projet) repliés dessous, pour ne pas noyer la carte utile.
       const { enTete, replies } = repartirProjetsAutres(o.projets);
       for (const projet of enTete) cartes.append(carteDuProjet(projet, maintenant));
@@ -3018,7 +3006,7 @@ async function chargerUneFois(force = false) {
     depotConcours = null;
   }
   decisionsDisponibles = EN_LIGNE ? Boolean(lireJetonGithub()) : (await lireEtatDecisions()) !== null;
-  if (EN_LIGNE && decisionsDisponibles) await Promise.all([lireOrdresEnAttenteGithub(), lireProspection()]);
+  if (EN_LIGNE && decisionsDisponibles) await lireOrdresEnAttenteGithub();
   etatRevenus = EN_LIGNE ? ((chargeEnLigne && chargeEnLigne.revenus) || null) : await lireEtatRevenus();
   planifierEnvoi(); // reprend les décisions gardées dans le téléphone (page fermée avant la fin de l'envoi)
   // Rafraîchissement automatique : si rien n'a changé, la page reste exactement comme elle est (pas de clignotement, on garde sa place).

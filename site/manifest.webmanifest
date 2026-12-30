@@ -1,7 +1,7 @@
 {
   "name": "Tableau de bord",
   "short_name": "Tableau",
-  "description": "Concours, boutique, TikTok et live au même endroit.",
+  "description": "Concours, YouTube et projets au même endroit.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
